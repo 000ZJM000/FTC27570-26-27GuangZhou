@@ -591,7 +591,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 }
             }
             if (intake != null) {
-                if (armShooting) intake.set(false, false, false);
+                if (armShooting) intake.set(false, false, false, false);
                 else intake.stop();
             }
             armed = armShooting;
@@ -609,7 +609,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             if (collecting == enable) return;
             setFeeding(false);
             collecting = enable;
-            if (intake != null) intake.set(collecting, false, false);
+            if (intake != null) intake.set(collecting, false, false, false);
         }
 
         boolean update(double now, boolean braking, double turn, boolean triggerPressed) {
@@ -638,7 +638,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                     && now - startedAt >= Math.max(0.0, RobotConfig.AUTO_STARTUP_SPINUP_SECONDS);
             setFeeding(shot.update(triggerPressed, false, noFireZone, trackingTurret, false,
                     targetRpm, true, false, startupReady, Math.max(0.0, RobotConfig.AUTO_RPM_SETTLE_SECONDS)));
-            if (intake != null) intake.set(collecting, feeding, false);
+            if (intake != null) intake.set(collecting, triggerPressed, feeding, false);
             if (triggerPressed) {
                 shotStatus = noFireZone ? "禁射区，继续瞄准"
                         : feeding ? "正在供弹" : shot.waitingStatus();
@@ -689,6 +689,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         void stopFeeding() {
             shot.releaseTrigger();
             setFeeding(false);
+            if (intake != null) intake.set(collecting, false, false, false);
         }
 
         void stopShooting() {
@@ -697,7 +698,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             feeding = false;
             if (flywheel != null) flywheel.stop();
             if (turret != null) ControlLoop.safeStop("云台", () -> turret.teachingMode(true));
-            if (intake != null) ControlLoop.safeStop("供弹", () -> intake.set(collecting, false, false));
+            if (intake != null) ControlLoop.safeStop("供弹", () -> intake.set(collecting, false, false, false));
         }
 
         void stop() {
@@ -710,7 +711,6 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         private void setFeeding(boolean release) {
             if (feeding == release) return;
             feeding = flywheel != null && flywheel.feed(release);
-            if (intake != null) intake.set(collecting, feeding, false);
         }
 
         private void initializeServo(HardwareMap map, String name, double position) {

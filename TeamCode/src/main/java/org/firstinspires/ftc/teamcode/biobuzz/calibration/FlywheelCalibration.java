@@ -853,7 +853,7 @@ public final class FlywheelCalibration extends CalibrationOp {
                 if (feeding[0] && !held) return false;
                 if (!feeding[0] && (!held || !ready || !intake.readyToFeed())) return true;
                 if (!wheel.feed(true)) return false;
-                intake.set(false, true, false);
+                intake.set(false, held, true, false);
                 feeding[0] = true;
                 if (!Double.isFinite(drop[0]) && rpm < 0.95 * target) {
                     drop[0] = time;

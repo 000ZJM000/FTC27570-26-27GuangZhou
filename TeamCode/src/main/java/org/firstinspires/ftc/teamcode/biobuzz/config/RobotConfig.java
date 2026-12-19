@@ -87,7 +87,10 @@ public final class RobotConfig {
     public static double INTAKE_REVERSE_POWER = 0.8;
     public static double INTAKE_RAMP_SECONDS = 1.0;
     public static double INTAKE_ROLLER_POWER = 0.8;
-    public static double INTAKE_ROLLER_IDLE_REVERSE_POWER = 0.8;
+    public static double INTAKE_ROLLER_IDLE_REVERSE_POWER = 0.4;
+    public static double INTAKE_ROLLER_REVERSE_POWER = 0.8;
+    public static double INTAKE_ROLLER_HOLD_SECONDS = 5.0;
+    public static double INTAKE_ROLLER_SHOT_FORWARD_SECONDS = 0.30;
     public static boolean INTAKE_ROLLER_INVERT = false;
 
     public static double TURRET_NONLINEAR_RAMP_SECONDS = 0.20;

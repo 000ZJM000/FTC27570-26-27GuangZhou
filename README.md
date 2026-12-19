@@ -48,7 +48,7 @@ APK 输出到 `TeamCode/build/outputs/apk/debug/TeamCode-debug.apk`。
 | 底盘左前、左后 | `m-1`、`m-2` | Expansion Hub 电机 0、1 |
 | 底盘右前、右后 | `m-3`、`m-4` | Control Hub 电机 0、1 |
 | 吸取与供弹 | `m-5` | Control Hub 电机 2 |
-| 云台电机 | `m-6` | Control Hub 电机 3 |
+| 吸取滚筒 | `m-6` | Control Hub 电机 3 |
 | 云台外置编码器 | `m-1` | Expansion Hub 编码器 0，与左前轮电机使用同一配置名称 |
 | 左右飞轮 | `m-7`、`m-8` | Expansion Hub 电机 2、3，转速反馈接编码器 3 |
 | 吸取舵机 | `SL`、`SR` | Expansion Hub 舵机 0、Control Hub 舵机 5 |
@@ -221,6 +221,8 @@ APK 输出到 `TeamCode/build/outputs/apk/debug/TeamCode-debug.apk`。
 | A / X | 重设无头正前方 / 切换自瞄与锁定场地方向 |
 | Y | 回到手动角及原朝向后，重新对齐场地坐标 |
 | Back（按住） | 查看循环频率、Pinpoint、云台与飞轮诊断 |
+
+LB 单击使 `m-6` 以 `0.80` 正转至少 5 秒，结束后空闲反转 `0.40`，`m-5` 通道随 LB 松开而停止。RT 射击首次打开挡弹舵机后，两路电机同时正转，300 ms 后 `m-6` 以 `0.80` 反转到 RT 松开。自动射击执行相同的供弹时序。RB 优先反转清料并取消 LB 保持时间。
 
 | 手柄 2（副手） | 功能 |
 | --- | --- |

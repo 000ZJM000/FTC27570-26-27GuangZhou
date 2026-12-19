@@ -431,7 +431,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
             shot.update(false, false, false, false, false, targetRpm, rpmLockEnabled, idleWhenNotFiring, true,
                     settleSec, stopWhenIdle, strictTol);
             flywheel.feed(false);
-            intake.set(false, false, false);
+            intake.set(false, false, false, false);
             blockerOpen = false;
             return;
         }
@@ -452,7 +452,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
         boolean releaseShot = shot.update(true, false, false, false, false, targetRpm, rpmLockEnabled,
                 idleWhenNotFiring, true, settleSec, false, strictTol);
         boolean firing = flywheel.feed(releaseShot);
-        intake.set(false, firing, false);
+        intake.set(false, triggerPressed, firing, false);
         if (blockerOpen != firing) {
             RobotLog.ii("BioBuzzShot", "06 SB %s (rpm=%.0f target=%.0f turret=%+.2f deg)",
                     firing ? "opened" : "closed", flywheel.rpm(), targetRpm,
@@ -494,7 +494,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
         shot.releaseTrigger();
         if (hotSpinIdle && !dataViewMode && !isStopRequested() && (flywheel == null || !flywheel.faulted())) {
             if (flywheel != null) flywheel.feed(false);
-            if (intake != null) intake.set(false, false, false);
+            if (intake != null) intake.set(false, false, false, false);
         } else {
             stopFeed();
         }

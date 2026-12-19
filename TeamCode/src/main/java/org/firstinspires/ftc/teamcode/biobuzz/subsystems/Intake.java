@@ -20,6 +20,9 @@ public final class Intake {
     private double power;
     private double rollerPower;
     private double lastUpdateTime = Maths.time();
+    private boolean lastIntakePressed;
+    private double rollerForwardUntil = Double.NEGATIVE_INFINITY;
+    private double shotOpenedAt = Double.NaN;
 
     public Intake(HardwareMap map) {
         motor = map.get(DcMotor.class, RobotConfig.INTAKE);
@@ -52,31 +55,64 @@ public final class Intake {
         return power >= 0.0;
     }
 
-    public void set(boolean intakeRequested, boolean shotRequested, boolean reverseRequested) {
+    public double rollerPower() { return rollerPower; }
+
+    public boolean rollerForward() {
+        return RobotConfig.INTAKE_ROLLER_INVERT ? rollerPower < 0.0 : rollerPower > 0.0;
+    }
+
+    /** Manual LB starts a minimum roller run; the chute still follows the live LB input. */
+    public void setManual(boolean intakePressed, boolean shootPressed, boolean blockerOpen, boolean reverseRequested) {
         double now = Maths.time();
+        if (intakePressed && !lastIntakePressed) {
+            rollerForwardUntil = now + Math.max(0.0, RobotConfig.INTAKE_ROLLER_HOLD_SECONDS);
+        }
+        lastIntakePressed = intakePressed;
+        if (reverseRequested) rollerForwardUntil = Double.NEGATIVE_INFINITY;
+        boolean rollerRequested = intakePressed || now < rollerForwardUntil;
+        update(intakePressed, rollerRequested, shootPressed, blockerOpen, reverseRequested, now);
+    }
+
+    /** Autonomous and calibration callers explicitly control collection duration and the shot trigger. */
+    public void set(boolean intakeRequested, boolean shootPressed, boolean blockerOpen, boolean reverseRequested) {
+        update(intakeRequested, intakeRequested, shootPressed, blockerOpen, reverseRequested, Maths.time());
+    }
+
+    private void update(boolean intakeRequested, boolean rollerRequested, boolean shootPressed,
+                        boolean blockerOpen, boolean reverseRequested, double now) {
         double dt = Maths.clip(now - lastUpdateTime, 0.0, 0.25);
         lastUpdateTime = now;
 
+        if (!shootPressed) shotOpenedAt = Double.NaN;
+        else if (blockerOpen && !Double.isFinite(shotOpenedAt)) shotOpenedAt = now;
+
         double rollerSign = RobotConfig.INTAKE_ROLLER_INVERT ? -1.0 : 1.0;
         double rollerFwd = rollerSign * Maths.clip(Math.abs(RobotConfig.INTAKE_ROLLER_POWER), 0.0, 1.0);
-        double rollerRev = -rollerSign * Maths.clip(Math.abs(RobotConfig.INTAKE_ROLLER_IDLE_REVERSE_POWER), 0.0, 1.0);
-        double idleRoller = idleReverseEnabled ? rollerRev : 0.0;
+        double rollerRev = -rollerSign * Maths.clip(Math.abs(RobotConfig.INTAKE_ROLLER_REVERSE_POWER), 0.0, 1.0);
+        double idleRoller = idleReverseEnabled
+                ? -rollerSign * Maths.clip(Math.abs(RobotConfig.INTAKE_ROLLER_IDLE_REVERSE_POWER), 0.0, 1.0) : 0.0;
 
         double targetChute;
         double targetRoller;
         if (reverseRequested) {
             targetChute = -Maths.clip(Math.abs(RobotConfig.INTAKE_REVERSE_POWER), 0.0, 1.0);
             targetRoller = rollerRev;
-        } else if (shotRequested) {
-            if (power <= 0.0) RobotLog.ii("BioBuzzShot", "m-5 feed ramping toward %.2f", RobotConfig.FEED_POWER);
-            targetChute = Maths.clip(RobotConfig.FEED_POWER, 0.0, 1.0);
-            targetRoller = idleRoller;
-        } else if (intakeRequested) {
-            targetChute = Maths.clip(RobotConfig.INTAKE_POWER, 0.0, 1.0);
-            targetRoller = rollerFwd;
         } else {
-            targetChute = 0.0;
-            targetRoller = idleRoller;
+            if (blockerOpen && shootPressed) {
+                if (power <= 0.0) RobotLog.ii("BioBuzzShot", "m-5 feed ramping toward %.2f", RobotConfig.FEED_POWER);
+                targetChute = Maths.clip(RobotConfig.FEED_POWER, 0.0, 1.0);
+            } else if (intakeRequested && !shootPressed) {
+                targetChute = Maths.clip(RobotConfig.INTAKE_POWER, 0.0, 1.0);
+            } else {
+                targetChute = 0.0;
+            }
+
+            if (Double.isFinite(shotOpenedAt)) {
+                targetRoller = now - shotOpenedAt < Math.max(0.0, RobotConfig.INTAKE_ROLLER_SHOT_FORWARD_SECONDS)
+                        ? rollerFwd : rollerRev;
+            } else {
+                targetRoller = rollerRequested ? rollerFwd : idleRoller;
+            }
         }
 
         double nextPower = computeRampedChutePower(power, targetChute, dt, RobotConfig.INTAKE_RAMP_SECONDS);
@@ -103,6 +139,9 @@ public final class Intake {
         power = 0.0;
         rollerPower = 0.0;
         lastUpdateTime = Maths.time();
+        lastIntakePressed = false;
+        rollerForwardUntil = Double.NEGATIVE_INFINITY;
+        shotOpenedAt = Double.NaN;
     }
 
     private void setPower(double next) {
