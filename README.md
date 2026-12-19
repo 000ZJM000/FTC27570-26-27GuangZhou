@@ -27,7 +27,7 @@ FTC 27570 在 2026–2027 BIOBUZZ 赛季使用的机器人控制程序。项目�
 
 APK 输出到 `TeamCode/build/outputs/apk/debug/TeamCode-debug.apk`。
 
-`TeamCode/build.gradle` 已配置 WAV、MP3、OGG 音频无压缩打包，并集成 FTC Dashboard 0.6.0 与 PedroPathing `com.pedropathing:revhub:3.0.0`。`copyPedroRoute` 自动打包下列五份源文件，修改后重新构建并安装 APK。首次同步需能访问依赖仓库。
+`TeamCode/build.gradle` 已配置 WAV、MP3、OGG 音频无压缩打包，并集成 Slothboard 0.3.2+0.6.0（FTC Dashboard 兼容版）、PedroPathing 3.0.2 与 AutoTune 1.0.3。`copyPedroRoute` 自动打包四条路线及存在时的射击模型，修改后重新构建并安装 APK。首次同步需能访问依赖仓库。
 
 | 仓库源文件 | APK 中的位置 |
 | --- | --- |
@@ -99,6 +99,7 @@ APK 输出到 `TeamCode/build/outputs/apk/debug/TeamCode-debug.apk`。
 | 文件 | 来源与用途 |
 | --- | --- |
 | `calibration.json` | 保存硬件标定、PID、转向映射、射击测点和过期标记，可用于换 Hub 时备份与恢复 |
+| `pedro_foresight.json` | Pedro AutoTune 的 17 项 Foresight 参数，四套自动 INIT 时自动加载 |
 | `shot_records.json` | 06 自动导出的实测记录，包含坐标、射向、RPM、机械尺寸、电池电压和 ST 位置，数据查看模式按 Y 可重导 |
 | `shot_model.json` | 工作台导出的参数模型。本机目录内的有效文件优先加载，缺失或无效时使用 APK 内置模型，之后再尝试 06 测点拟合 |
 
@@ -161,6 +162,8 @@ APK 输出到 `TeamCode/build/outputs/apk/debug/TeamCode-debug.apk`。
 在普通导入窗口勾选 **作为新角度少点锚点**，会按当前迁移设置直接应用导入数据。保存的方案会同时包含 `baselinePoints`，便于再次导入后继续使用原基准。迁移后的估算点可通过 06 补测试射验证。
 
 ## Pedro 自动路线
+
+底盘标定使用 [Pedro AutoTune](http://192.168.43.1:10158) 网页中的 **BIOBUZZ Foresight Tuner**。完整测量成功后自动保存到 Control Hub 的 `pedro_foresight.json`，四套自动共用该文件。测试步骤和参数来源说明见 [上车指南](BIOBUZZ-上车指南.md#pedro-autotune-底盘标定)。
 
 自动与手动共用 Pinpoint、射界模型和接续逻辑。Autonomous 提供四套入口，路线源文件与打包关系见 [PP/README.md](PP/README.md)。
 

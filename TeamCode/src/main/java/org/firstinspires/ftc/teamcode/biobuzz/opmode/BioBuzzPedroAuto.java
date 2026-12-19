@@ -1,22 +1,19 @@
 package org.firstinspires.ftc.teamcode.biobuzz.opmode;
 
 import com.pedropathing.algorithm.Foresight;
-import com.pedropathing.algorithm.ForesightConfig;
-import com.pedropathing.controllers.Controller;
 import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.follower.Follower;
-import com.pedropathing.math.Matrix;
 import com.pedropathing.math.Pose;
-import com.pedropathing.math.Vector2D;
 import com.pedropathing.paths.Path;
 import com.pedropathing.revhub.drivetrains.Mecanum;
-import com.pedropathing.revhub.drivetrains.MecanumConfig;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.biobuzz.config.CalibrationStore;
+import org.firstinspires.ftc.teamcode.biobuzz.config.PedroConfig;
+import org.firstinspires.ftc.teamcode.biobuzz.config.PedroTuningResult;
 import org.firstinspires.ftc.teamcode.biobuzz.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.biobuzz.config.RobotStateStorage;
 import org.firstinspires.ftc.teamcode.biobuzz.core.BatteryVoltage;
@@ -100,7 +97,9 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             mecanum = new PedroDrive(hardwareMap);
             mecanum.stop(true);
             PedroPinpointLocalizer localizer = new PedroPinpointLocalizer(pinpoint);
-            Follower follower = new Follower(localizer, mecanum, new Foresight(foresightConfig()));
+            CalibrationStore store = new CalibrationStore(hardwareMap.appContext);
+            PedroTuningResult tuning = PedroTuningResult.load(store);
+            Follower follower = new Follower(localizer, mecanum, new Foresight(PedroConfig.foresightConfig(tuning)));
 
             boolean started = false;
             boolean initAnchored = false;
@@ -116,6 +115,14 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 localizer.sample();
                 if (!initAnchored) initAnchored = PedroPinpointLocalizer.anchorRouteStart(pinpoint, route.start);
                 telemetry.addData("Pinpoint", pinpoint.status);
+                telemetry.addData("Pedro 参数来源", tuning != null ? "本机 AutoTune"
+                        : store.hasJsonFile(PedroTuningResult.FILE_NAME) ? "AutoTune 文件无效，使用 RobotConfig" : "RobotConfig 默认值");
+                if (tuning != null) {
+                    telemetry.addData("Pedro 前向 / 横向 kP (主/次)", "%.4f / %.4f · %.4f / %.4f",
+                            tuning.forwardPrimaryP, tuning.forwardSecondaryP, tuning.strafePrimaryP, tuning.strafeSecondaryP);
+                    telemetry.addData("Pedro 航向 kP / 最大速度 (in/s)", "%.4f · %.1f / %.1f",
+                            tuning.headingP, tuning.forwardVelocity, tuning.strafeVelocity);
+                }
                 telemetry.addData("FR / FL", mechanisms.frontStatus());
                 telemetry.addData("射击数据", mechanisms.shotMapStatus());
                 if (isDirectParkMode()) {
@@ -527,7 +534,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         private double turn;
 
         PedroDrive(HardwareMap map) {
-            super(map, mecanumConfig());
+            super(map, PedroConfig.mecanumConfig());
         }
 
         @Override public void applyDrive(DrivePowers powers) {
@@ -541,49 +548,6 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             translating = false;
             turn = 0;
         }
-    }
-
-    private static MecanumConfig mecanumConfig() {
-        return new MecanumConfig(c -> {
-            c.frontLeftName.set(RobotConfig.DRIVE[0]);
-            c.backLeftName.set(RobotConfig.DRIVE[1]);
-            c.frontRightName.set(RobotConfig.DRIVE[2]);
-            c.backRightName.set(RobotConfig.DRIVE[3]);
-            c.frontLeftDirection.set(RobotConfig.DRIVE_DIRECTIONS[0]);
-            c.backLeftDirection.set(RobotConfig.DRIVE_DIRECTIONS[1]);
-            c.frontRightDirection.set(RobotConfig.DRIVE_DIRECTIONS[2]);
-            c.backRightDirection.set(RobotConfig.DRIVE_DIRECTIONS[3]);
-        });
-    }
-
-    private static ForesightConfig foresightConfig() {
-        double forwardDecel = RobotConfig.BRAKE_FORWARD_MM_S2 / PedroPinpointLocalizer.MM_PER_INCH;
-        double strafeDecel = RobotConfig.BRAKE_SIDE_MM_S2 / PedroPinpointLocalizer.MM_PER_INCH;
-        return new ForesightConfig(c -> {
-            c.forwardTranslational.set(Controller.proportional(RobotConfig.PEDRO_FWD_P));
-            c.strafeTranslational.set(Controller.proportional(RobotConfig.PEDRO_STRAFE_P));
-            c.headingFeedback.set(Controller.proportional(RobotConfig.PEDRO_HEADING_P));
-            c.coast.set(Controller.sum(Controller.staticFeedforward(RobotConfig.PEDRO_COAST_S),
-                    Controller.proportional(RobotConfig.PEDRO_COAST_P)));
-            c.brake.set(Controller.proportionalFeedforward(RobotConfig.PEDRO_BRAKE_P));
-            c.linearBrakeCoefficients.set(Matrix.diag(0.04, 0.04));
-            c.quadraticBrakeCoefficients.set(Matrix.diag(0.5 / forwardDecel, 0.5 / strafeDecel));
-            c.headingBrakeCoefficients.set(Vector2D.cartesian(0.045, 0.005));
-            c.maxAchievableForwardVelocity.set(RobotConfig.PEDRO_MAX_FWD_VEL);
-            c.maxAchievableStrafeVelocity.set(RobotConfig.PEDRO_MAX_STRAFE_VEL);
-            c.naturalForwardDeceleration.set(forwardDecel);
-            c.naturalStrafeDeceleration.set(strafeDecel);
-            c.maxPathSpeed.set(1.0);
-            c.maxDecelerationConstraint.set(RobotConfig.PEDRO_MAX_DECEL > 0
-                    ? RobotConfig.PEDRO_MAX_DECEL : ForesightConfig.Constraint.NONE);
-            c.maxBrakingPower.set(Maths.clip(RobotConfig.PEDRO_MAX_BRAKE_POWER, 0.10, 1.0));
-            c.headingDeviationTolerance.set(Math.toRadians(Math.max(5.0, RobotConfig.PEDRO_HEADING_DEV_TOL_DEG)));
-            c.translationalDeviationTolerance.set(Math.max(1.0, RobotConfig.PEDRO_TRANS_DEV_TOL_IN));
-            c.holdPointTranslationalScaling.set(Maths.clip(RobotConfig.PEDRO_HOLD_TRANS_SCALE, 0.15, 1.0));
-            c.holdPointHeadingScaling.set(Maths.clip(RobotConfig.PEDRO_HOLD_HEADING_SCALE, 0.15, 1.0));
-            c.headingDriveRatio.set(Maths.clip(RobotConfig.PEDRO_HEADING_DRIVE_RATIO, 0.10, 0.90));
-            c.pathSkip.set(false);
-        });
     }
 
     private static final class Mechanisms {

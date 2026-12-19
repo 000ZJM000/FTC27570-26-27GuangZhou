@@ -156,6 +156,7 @@ public final class RobotConfig {
     public static double AUTO_POS_TOLERANCE_IN = 1.5;
     public static double AUTO_HEADING_TOLERANCE_DEG = 7.0;
 
+    // Foresight fallbacks used until a valid on-robot AutoTune result is saved.
     public static double PEDRO_FWD_P = 0.18;
     public static double PEDRO_STRAFE_P = 0.21;
     public static double PEDRO_HEADING_P = 2.0;
@@ -164,6 +165,7 @@ public final class RobotConfig {
     public static double PEDRO_BRAKE_P = 0.018;
     public static double PEDRO_MAX_FWD_VEL = 85.0;
     public static double PEDRO_MAX_STRAFE_VEL = 75.0;
+    // Match path constraints apply with either the saved or fallback Foresight parameters.
     public static double PEDRO_MAX_DECEL = 0.0; // <= 0 uses ForesightConfig.Constraint.NONE for full 1.0 cruise speed
     public static double PEDRO_MAX_BRAKE_POWER = 0.65;
     public static double PEDRO_HEADING_DEV_TOL_DEG = 28.0;

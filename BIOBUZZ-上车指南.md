@@ -1,6 +1,6 @@
 # BIOBUZZ 上车指南（V2 精简位置舵机版）
 
-用 Android Studio 打开本工作区的 `code` 文件夹，运行 `TeamCode`。项目基于 [FIRST 官方 FTC SDK v12.0](https://github.com/FIRST-Tech-Challenge/FtcRobotController/releases/tag/v12.0) 与 Pedro Pathing 3.0，并在 `RobotConfig` 上启用了 FTC Dashboard `@Config` 实时调参。Driver Station 自测会把有效结果存到 Robot Controller，下次启动直接读取。
+用 Android Studio 打开本工作区的 `code` 文件夹，运行 `TeamCode`。项目基于 [FIRST 官方 FTC SDK v12.0](https://github.com/FIRST-Tech-Challenge/FtcRobotController/releases/tag/v12.0) 与 Pedro Pathing 3.0.2，使用 AutoTune 1.0.3 和兼容的 Slothboard，在 `RobotConfig` 上保留 FTC Dashboard `@Config` 实时调参。标定会把有效结果存到 Robot Controller，下次启动直接读取。
 
 TeamCode Java 源码按职责整理在 `org.firstinspires.ftc.teamcode.biobuzz` 下：`config`（参数、存储、跨阶段接续）、`core`（数学与无阻塞控制循环）、`localization`（Pinpoint 全量寄存器定位与 Pedro 适配器）、`subsystems`（底盘、飞轮、双电机吸取、4 路位置舵机云台、KIRIN V3 尾灯）、`shooting`（向量场、射界加载与跑打预测）、`opmode`（自动、对称角落手动、路线加载与诊断）与 `calibration`（`01`、`04`、`06`、`07` 自测）。
 
@@ -88,6 +88,18 @@ TeamCode Java 源码按职责整理在 `org.firstinspires.ftc.teamcode.biobuzz` 
 | Y / A / X / R3 | 回角落重置坐标 / **云台锁正前零位** / 清微调 / 云台解耦 |
 
 ## Pedro 自动路径与尾灯
+
+### Pedro AutoTune 底盘标定
+
+1. 安装新版 TeamCode APK，确认四个麦轮、Pinpoint 里程轮方向及定位读数均正常。底盘落地，留出前向、横向满功率滑行及原地旋转空间。在以下每次测量开始前将机器人重新摆到有足够空间的位置，保持静止以校准 Pinpoint。
+2. 电脑或手机连接 Control Hub Wi-Fi，浏览器打开 [http://192.168.43.1:10158](http://192.168.43.1:10158)，选择 **BIOBUZZ Foresight Tuner**。AutoTune 网页会逐个运行测量 OpMode，Driver Station 保持连接以便监看和 STOP。
+3. 按网页提示完成 10 项测试。默认测速行程为 48 in，自然减速起始速度为 30 in/s，制动往复行程为 36 in。距离和速度可以按底盘及场地条件调整。
+4. 过程完成后网页会显示全部 17 项实测数值、JSON 和保存路径。结果自动原子写入 Control Hub 的 `/sdcard/FIRST/biobuzz/pedro_foresight.json`（共享目录不可写时使用应用内部 `biobuzz` 目录）。中止、定位异常、测量超时或结果无效时保留之前的有效文件。
+5. 重新 INIT 任意 BIOBUZZ Pedro 自动路线，检查 **Pedro 参数来源** 是否显示 **本机 AutoTune**，并核对前向、横向及航向 kP 与最大速度。四套自动均会自动加载本机文件，无需修改源代码或重新安装 APK。
+
+本项目沿用已配置的 `m-1`–`m-4` 电机和 Pinpoint 硬件参数。Foresight AutoTune 测量前向/横向最大速度、自然减速度、航向/平移制动系数、前向/横向两段 kP、航向 kP、coast/brake kV。所有线速度、距离和减速度使用英寸单位，航向使用弧度。`pedro_foresight.json` 缺失或无效时自动使用 `RobotConfig` 的原配置；`PEDRO_MAX_DECEL`、`PEDRO_MAX_BRAKE_POWER`、容差等路径约束仍由 `RobotConfig` 控制。
+
+### 比赛自动路线
 
 - 自动提供 **BIOBUZZ Pedro 吸两组设三组2T**、**等待后打预制Park**、**直接停近**、**直接停远** 四套路线（与之前路线逻辑一致，第 1/4/8 段后自瞄射击）。
 - START 后主自动立即保持 `m-6` 持续反转防多余球卡入；执行吸球段（如第 2、6 段）时 `m-5` 与 `m-6` 同步正吸；`RT`/自动射击阶段无需 `SL/SR` 抬升等待，直接判定云台到位与飞轮达速供弹。

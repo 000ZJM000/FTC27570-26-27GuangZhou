@@ -1,6 +1,6 @@
 # Pedro 自动路线
 
-项目使用 PedroPathing 3.0.0，Autonomous 共有四套入口。
+项目使用 PedroPathing 3.0.2，Autonomous 共有四套入口。四套路线 INIT 时优先加载 Control Hub 上 AutoTune 保存的 `pedro_foresight.json`，标定操作见 [上车指南](../BIOBUZZ-上车指南.md#pedro-autotune-底盘标定)。
 
 | Driver Station 名称 | 源文件 | 段数 | APK 路径 |
 | --- | --- | ---: | --- |

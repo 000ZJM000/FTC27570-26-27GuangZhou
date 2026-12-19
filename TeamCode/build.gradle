@@ -18,6 +18,7 @@ apply from: '../build.dependencies.gradle'
 
 repositories {
     maven { url = 'https://maven.brott.dev/' }
+    maven { url = 'https://repo.dairy.foundation/releases/' }
 }
 
 abstract class PackagePedroRoute extends DefaultTask {
@@ -116,8 +117,9 @@ androidComponents {
 
 dependencies {
     implementation project(':FtcRobotController')
-    implementation 'com.pedropathing:revhub:3.0.0'
-    implementation('com.acmerobotics.dashboard:dashboard:0.6.0') {
+    implementation 'com.pedropathing:revhub:3.0.2'
+    implementation 'com.pedropathing:tuning:1.0.3'
+    implementation('com.acmerobotics.slothboard:dashboard:0.3.2+0.6.0') {
         exclude group: 'org.firstinspires.ftc'
     }
 }
