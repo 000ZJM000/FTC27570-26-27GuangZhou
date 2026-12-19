@@ -256,8 +256,7 @@ public final class Aiming {
             startupBlocked = !startupReady;
             rpmSettled = rpmSettleSeconds <= 0
                     || (Double.isFinite(rpmReadySince) && now - rpmReadySince >= rpmSettleSeconds);
-            boolean turretAligned = turret == null || !turret.calibrated() || !turret.encoderReady()
-                    || !turret.motorResponding()
+            boolean turretAligned = turret == null || !turret.calibrated() || !turret.ready()
                     || (turretZeroLock ? (turret.atForwardZero() || turret.stableForShot())
                     : (!trackingTurret || turret.aimReady() || turret.stableForShot()));
             turretReady = checkShot && (released || interrupted || turretAligned);
@@ -283,7 +282,7 @@ public final class Aiming {
             if (startupBlocked) return "等待开机飞轮预热";
             if (!turretReady) return "等待云台对准或停稳";
             if (!speedReady) return strictMode ? "等待飞轮从零达速稳态（±3.5%）" : "等待飞轮进入 −8% 至 +4.5% 转速区间";
-            if (!intakeReady) return "等待吸取舵机抬起";
+            if (!intakeReady) return "供弹通道反转中";
             return null;
         }
 

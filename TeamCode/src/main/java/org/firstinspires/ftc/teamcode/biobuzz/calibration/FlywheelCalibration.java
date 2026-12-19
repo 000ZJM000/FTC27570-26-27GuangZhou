@@ -4,7 +4,9 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotorSimple.Direction;
 import com.qualcomm.robotcore.util.RobotLog;
 import org.firstinspires.ftc.teamcode.biobuzz.calibration.CalibrationOp.Measurements;
-import org.firstinspires.ftc.teamcode.biobuzz.calibration.CalibrationOp.StepScore;
+import org.firstinspires.ftc.teamcode.biobuzz.calibration.FlywheelSysIdOptimizer.OptResult;
+import org.firstinspires.ftc.teamcode.biobuzz.calibration.FlywheelSysIdOptimizer.PlantModel;
+import org.firstinspires.ftc.teamcode.biobuzz.calibration.FlywheelSysIdOptimizer.Sample;
 import org.firstinspires.ftc.teamcode.biobuzz.config.CalibrationStore;
 import org.firstinspires.ftc.teamcode.biobuzz.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.biobuzz.core.BatteryVoltage;
@@ -16,34 +18,28 @@ import org.firstinspires.ftc.teamcode.biobuzz.subsystems.Intake;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.IntSupplier;
 
 @TeleOp(name = "04 飞轮校准 12V前馈·PID·回速", group = "BIOBUZZ 自测")
 public final class FlywheelCalibration extends CalibrationOp {
     private static final double[] VOLTAGE_LEVELS = {3.0, 4.5, 6.0, 7.2, 8.4, 9.6, 10.8, 12.0};
     private static final double[] VERIFY_RATIOS = {0.35, 0.48, 0.60, 0.72, 0.83, 0.92};
-    private static final double[] SEARCH_BASE_RATIOS = {0.60};
-    private static final double[] VERIFY_BASE_RATIOS = {0.52, 0.68};
-    private static final double[] PID_MIN = {0.6, 0.2, 0.0};
-    private static final double[] PID_MAX = {5.5, 5.0, 0.12};
-    private static final double[] PID_SCALE = {1.5, 1.0, 0.025};
-    private static final double[] PID_SAFE_CENTER = {1.8, 0.8, 0.01};
     private static final double[] POSITIONING_PID = {2.2, 1.6, 0.005};
+    private static final int MIN_ENCODER_DELTA_TICKS = 10;
+    private static final int TARGET_PULSE_DELTA_TICKS = 60;
 
     private final List<String> recoveries = new ArrayList<>();
     private double curveLimit;
+    private String directionSummary = "沿用已有转向与编码器映射";
     private String modelSummary = "沿用已有曲线";
+    private String sysIdSummary = "未运行";
     private String pidSummary = "未运行";
-    private BayesianPidSearch completedPidSearch;
-    private int pidTrials;
 
     @Override String intro() {
-        return "完成方向、每转计数、12V 前馈曲线+闭环校验、PID 贝叶斯拟合与三球回速。";
+        return "完成方向、每转计数、12V 前馈曲线+闭环校验、主控端物理模型 SysId 与 PID 寻优、三球回速实测。";
     }
 
     @Override void calibrate() throws InterruptedException {
         Flywheel wheel = new Flywheel(hardwareMap, store, battery);
-        boolean refitFeedforward = false;
         try {
             if (confirm("A 从手转识别开始全套校准；B 沿用已有方向和每转计数。")) {
                 if (!calibrateDirection(wheel)) return;
@@ -53,9 +49,8 @@ public final class FlywheelCalibration extends CalibrationOp {
                 }
                 wheel = new Flywheel(hardwareMap, store, battery);
             }
-            if (confirm("确认供弹通道为空、手已移开。A 开始 8 档电压扫描（3V–12V）+ 闭环前馈校验；B 跳过直接进 PID / 回速。")) {
+            if (confirm("确认供弹通道为空、手已移开。A 开始 8 档电压扫描（3V–12V）+ 闭环前馈校验；B 跳过直接进模型/PID/回速。")) {
                 if (!fitModel(wheel, battery)) return;
-                refitFeedforward = true;
                 wheel = new Flywheel(hardwareMap, store, battery);
             }
             if (!wheel.rpmCalibrated()) {
@@ -63,8 +58,8 @@ public final class FlywheelCalibration extends CalibrationOp {
                 return;
             }
             curveLimit = wheel.maxTargetRpm();
-            if (confirm("确认供弹通道为空。A 开始飞轮 PID 贝叶斯拟合与留出复测（约1分钟）；B 跳过保持当前 PID。")) {
-                if (tunePid(wheel, refitFeedforward)) {
+            if (confirm("确认供弹通道为空。A 在 Control Hub 执行物理模型辨识与数字孪生 PID 寻优（约12秒）；B 跳过保持当前 PID。")) {
+                if (tunePid(wheel)) {
                     wheel = new Flywheel(hardwareMap, store, battery);
                 }
             }
@@ -78,65 +73,303 @@ public final class FlywheelCalibration extends CalibrationOp {
     }
 
     @Override void showResults() {
+        telemetry.addData("转向与编码器", directionSummary);
         telemetry.addData("飞轮前馈", modelSummary);
+        telemetry.addData("物理模型辨识", sysIdSummary);
         telemetry.addData("飞轮 PID", pidSummary);
         if (curveLimit > 0) telemetry.addData("目标上限", "%.0f RPM", curveLimit);
-        if (completedPidSearch != null) {
-            telemetry.addData("飞轮 PID 搜索", "历史 %d / 本轮 %d，最低 %s",
-                    completedPidSearch.historyCount(), completedPidSearch.searchCount(),
-                    Double.isFinite(completedPidSearch.bestSearchCost())
-                            ? String.format(Locale.US, "%.3f", completedPidSearch.bestSearchCost()) : "无");
-            showPidReview("进入时 PID", completedPidSearch.incumbent());
-            BayesianPidSearch.Review bestNew = completedPidSearch.bestCandidate();
-            showPidReview("最佳新 PID", bestNew != null ? bestNew : completedPidSearch.bestFallbackCandidate());
-        }
         for (String recovery : recoveries) telemetry.addLine(recovery);
     }
 
     private boolean active() { return opModeIsActive() && !motionAborted(); }
 
-    private boolean calibrateDirection(Flywheel wheel) throws InterruptedException {
-        wheel.stop();
-        int encoderSign = readDirection(RobotConfig.FLYWHEEL_ENCODER_MOTOR, wheel::ticks, wheel.encoderDirection());
-        if (encoderSign == 0) return false;
+    public static final class DirectionAnalysis {
+        public final boolean valid;
+        public final String error;
+        public final boolean coupled;
+        public final int m7EncPort;
+        public final int m8EncPort;
+        public final int refPort;
+        public final int m7PulseSign;
+        public final int m8PulseSign;
 
-        int leftSign;
-        if (confirm("m-7 若有编码器，A 手转独立识别。只有 m-8 有编码器时，B 按现有两电机的相对方向推算。")) {
-            leftSign = readDirection(RobotConfig.FLYWHEEL_LEFT, wheel::leftTicks, wheel.leftDirection());
-            if (leftSign == 0) return false;
-        } else {
-            leftSign = encoderSign * directionSign(wheel.leftDirection()) * directionSign(wheel.encoderDirection());
+        private DirectionAnalysis(boolean valid, String error, boolean coupled,
+                                  int m7EncPort, int m8EncPort, int refPort,
+                                  int m7PulseSign, int m8PulseSign) {
+            this.valid = valid;
+            this.error = error;
+            this.coupled = coupled;
+            this.m7EncPort = m7EncPort;
+            this.m8EncPort = m8EncPort;
+            this.refPort = refPort;
+            this.m7PulseSign = m7PulseSign;
+            this.m8PulseSign = m8PulseSign;
         }
-        if (!opModeIsActive() || !save(CalibrationStore.FLYWHEEL_DIRECTIONS, leftSign, encoderSign)) return false;
-        telemetry.log().add("飞轮出球转向 m-7 %s / m-8 %s",
-                leftSign > 0 ? Direction.FORWARD : Direction.REVERSE,
-                encoderSign > 0 ? Direction.FORWARD : Direction.REVERSE);
+
+        public static DirectionAnalysis error(String msg) {
+            return new DirectionAnalysis(false, msg, false, 7, 8, 8, 0, 0);
+        }
+
+        public static DirectionAnalysis ok(boolean coupled, int m7EncPort, int m8EncPort,
+                                           int refPort, int m7PulseSign, int m8PulseSign) {
+            return new DirectionAnalysis(true, null, coupled, m7EncPort, m8EncPort, refPort, m7PulseSign, m8PulseSign);
+        }
+    }
+
+    /**
+     * Pure-Java classifier that identifies which encoder port (7 vs 8) corresponds to m-7 and m-8
+     * (straight, swapped, or coupled) and captures the raw +power encoder polarity sign for each motor.
+     */
+    public static DirectionAnalysis analyzeEncoderMapping(int d7FromM7, int d8FromM7, int d7FromM8, int d8FromM8) {
+        int a77 = Math.abs(d7FromM7), a87 = Math.abs(d8FromM7);
+        int a78 = Math.abs(d7FromM8), a88 = Math.abs(d8FromM8);
+        int maxM7 = Math.max(a77, a87), maxM8 = Math.max(a78, a88);
+        if (maxM7 < MIN_ENCODER_DELTA_TICKS) {
+            return DirectionAnalysis.error("轻推 m-7 时口 7 与口 8 编码器均无计数，请检查电机或编码器线");
+        }
+        if (maxM8 < MIN_ENCODER_DELTA_TICKS) {
+            return DirectionAnalysis.error("轻推 m-8 时口 7 与口 8 编码器均无计数，请检查电机或编码器线");
+        }
+        int minM7 = Math.min(a77, a87), minM8 = Math.min(a78, a88);
+        boolean isolatedM7 = minM7 <= 0.25 * maxM7;
+        boolean isolatedM8 = minM8 <= 0.25 * maxM8;
+        int domM7 = a77 >= a87 ? 7 : 8;
+        int domM8 = a78 >= a88 ? 7 : 8;
+
+        if (isolatedM7 && isolatedM8 && domM7 != domM8) {
+            int p7 = Integer.signum(domM7 == 7 ? d7FromM7 : d8FromM7);
+            int p8 = Integer.signum(domM8 == 7 ? d7FromM8 : d8FromM8);
+            return DirectionAnalysis.ok(false, domM7, domM8, domM8, p7, p8);
+        }
+
+        int refPort = (a87 >= MIN_ENCODER_DELTA_TICKS && a88 >= MIN_ENCODER_DELTA_TICKS) ? 8
+                : (a77 >= MIN_ENCODER_DELTA_TICKS && a78 >= MIN_ENCODER_DELTA_TICKS) ? 7 : 0;
+        if (refPort != 0) {
+            boolean bothPortsActive = a77 >= MIN_ENCODER_DELTA_TICKS && a78 >= MIN_ENCODER_DELTA_TICKS
+                    && a87 >= MIN_ENCODER_DELTA_TICKS && a88 >= MIN_ENCODER_DELTA_TICKS;
+            int m7Port = bothPortsActive ? 7 : refPort;
+            int m8Port = bothPortsActive ? 8 : refPort;
+            int p7 = Integer.signum(refPort == 8 ? d8FromM7 : d7FromM7);
+            int p8 = Integer.signum(refPort == 8 ? d8FromM8 : d7FromM8);
+            return DirectionAnalysis.ok(true, m7Port, m8Port, refPort, p7, p8);
+        }
+
+        if (domM7 != domM8) {
+            int p7 = Integer.signum(domM7 == 7 ? d7FromM7 : d8FromM7);
+            int p8 = Integer.signum(domM8 == 7 ? d7FromM8 : d8FromM8);
+            return DirectionAnalysis.ok(false, domM7, domM8, domM8, p7, p8);
+        }
+        return DirectionAnalysis.error("无法区分 m-7 与 m-8 的编码器归属，请检查编码器接线");
+    }
+
+    /** Combines raw +FORWARD pulse sign and shooting hand-spin sign into motor Direction (+1 FORWARD / -1 REVERSE). */
+    public static int computeMotorDirSign(int pulseEncSign, int handEncSign) {
+        return pulseEncSign * handEncSign;
+    }
+
+    private boolean calibrateDirection(Flywheel wheel) throws InterruptedException {
+        wheel.prepareRawDirectionTest();
+        if (!confirm("请确保通道清空、手已移开。A 自动轻推 m-7 与 m-8 识别对应编码器口与电相极性；B 取消。")) {
+            return false;
+        }
+        int[] dM7 = pulseAndMeasureMotor(wheel, true);
+        if (dM7 == null) return false;
+        int[] dM8 = pulseAndMeasureMotor(wheel, false);
+        if (dM8 == null) return false;
+
+        DirectionAnalysis analysis = analyzeEncoderMapping(dM7[0], dM7[1], dM8[0], dM8[1]);
+        if (!analysis.valid) {
+            directionSummary = analysis.error;
+            telemetry.log().add("%s", analysis.error);
+            RobotLog.ww("BioBuzzCalibration", "Flywheel encoder detect failed: dM7=[%d,%d] dM8=[%d,%d] err=%s",
+                    dM7[0], dM7[1], dM8[0], dM8[1], analysis.error);
+            return false;
+        }
+
+        String mappingLabel = analysis.coupled
+                ? (analysis.m7EncPort == analysis.m8EncPort
+                        ? "同轴联动 (基准口" + analysis.refPort + ")"
+                        : "同轴联动 (口7/口8，基准口" + analysis.refPort + ")")
+                : (analysis.m7EncPort == 8
+                        ? "检测到交叉反插：m-7→口8 / m-8→口7"
+                        : "检测到直连：m-7→口7 / m-8→口8");
+        telemetry.log().add("编码器自动识别：%s (极性 m-7:%+d / m-8:%+d)",
+                mappingLabel, analysis.m7PulseSign, analysis.m8PulseSign);
+        RobotLog.ii("BioBuzzCalibration", "Flywheel encoder mapping: coupled=%b m7->%d(%+d) m8->%d(%+d)",
+                analysis.coupled, analysis.m7EncPort, analysis.m7PulseSign, analysis.m8EncPort, analysis.m8PulseSign);
+
+        int m7HandSign, m8HandSign;
+        if (analysis.coupled) {
+            int handSign = readCoupledHandDirection(wheel, analysis.refPort, mappingLabel);
+            if (handSign == 0) return false;
+            m7HandSign = handSign;
+            m8HandSign = handSign;
+        } else {
+            int[] handSigns = readIndependentHandDirections(wheel, analysis, mappingLabel);
+            if (handSigns == null) return false;
+            m7HandSign = handSigns[0];
+            m8HandSign = handSigns[1];
+        }
+
+        int m7DirSign = computeMotorDirSign(analysis.m7PulseSign, m7HandSign);
+        int m8DirSign = computeMotorDirSign(analysis.m8PulseSign, m8HandSign);
+        boolean savedDir = opModeIsActive() && save(CalibrationStore.FLYWHEEL_DIRECTIONS, m7DirSign, m8DirSign);
+        boolean savedEnc = opModeIsActive() && save(CalibrationStore.FLYWHEEL_ENCODERS,
+                analysis.m7EncPort, analysis.m8EncPort, analysis.coupled ? 1 : 0);
+        if (!savedDir || !savedEnc) {
+            directionSummary = "转向或编码器映射保存失败";
+            return false;
+        }
+        directionSummary = String.format(Locale.ROOT, "%s | m-7 %s / m-8 %s",
+                mappingLabel,
+                m7DirSign > 0 ? Direction.FORWARD : Direction.REVERSE,
+                m8DirSign > 0 ? Direction.FORWARD : Direction.REVERSE);
+        telemetry.log().add("飞轮标定完成：%s", directionSummary);
+
+        Flywheel verified = new Flywheel(hardwareMap, store, battery);
+        if (confirm("已保存转向与编码器映射（" + directionSummary + "）。手移开通道，A 低速轻转核对出球方向；B 跳过。")) {
+            try {
+                runFor(0.65, (t, dt) -> {
+                    verified.sample();
+                    if (verified.faulted()) return false;
+                    verified.powerVolts(3.8, dt);
+                    show("低速方向核对（贴弹道面应朝出球口转）",
+                            "m-7 %s / m-8 %s | %.0f ticks/s",
+                            verified.leftDirection(), verified.encoderDirection(), verified.speed);
+                    return true;
+                });
+            } finally {
+                verified.stop();
+            }
+        }
         return true;
     }
 
-    private int readDirection(String motor, IntSupplier ticks, Direction direction) throws InterruptedException {
-        if (!confirm(motor + " 停稳后按 A 记录起点。手转阶段电机保持零功率。")) return 0;
-        int previous = ticks.getAsInt();
+    private int[] pulseAndMeasureMotor(Flywheel wheel, boolean isM7) throws InterruptedException {
+        if (!waitFlywheelStill(wheel, 1.2)) return null;
+        int start7 = wheel.rawPort7Ticks();
+        int start8 = wheel.rawPort8Ticks();
+        String name = isM7 ? RobotConfig.FLYWHEEL_LEFT : RobotConfig.FLYWHEEL_ENCODER_MOTOR;
+        try {
+            runFor(0.75, (t, dt) -> {
+                double p = Math.min(0.45, 0.20 + 0.50 * t);
+                wheel.pulseRawMotor(isM7, p);
+                int d7 = wheel.rawPort7Ticks() - start7;
+                int d8 = wheel.rawPort8Ticks() - start8;
+                show("自动识别编码器与极性 · 轻推 " + name,
+                        "口7变化 %+d | 口8变化 %+d ticks", d7, d8);
+                return !(t >= 0.08 && Math.max(Math.abs(d7), Math.abs(d8)) >= TARGET_PULSE_DELTA_TICKS);
+            });
+        } finally {
+            wheel.pulseRawMotor(isM7, 0.0);
+        }
+        if (!active()) return null;
+        waitFlywheelStill(wheel, 1.0);
+        return new int[]{wheel.rawPort7Ticks() - start7, wheel.rawPort8Ticks() - start8};
+    }
+
+    private boolean waitFlywheelStill(Flywheel wheel, double timeout) throws InterruptedException {
+        double[] quiet = {0.0};
+        runFor(timeout, (t, dt) -> {
+            double v7 = Math.abs(wheel.rawPort7Velocity());
+            double v8 = Math.abs(wheel.rawPort8Velocity());
+            if (v7 <= 20.0 && v8 <= 20.0) quiet[0] += dt;
+            else quiet[0] = 0.0;
+            show("等待飞轮停稳", "口7 %.0f / 口8 %.0f ticks/s", v7, v8);
+            return quiet[0] < 0.12;
+        });
+        return active();
+    }
+
+    private static int rawTicksByPort(Flywheel wheel, int port) {
+        return port == 7 ? wheel.rawPort7Ticks() : wheel.rawPort8Ticks();
+    }
+
+    private int readCoupledHandDirection(Flywheel wheel, int refPort, String mappingLabel) throws InterruptedException {
+        if (!confirm(mappingLabel + "。轮子完全停稳后按 A 记起点，随后沿出球方向手拨 2 次确认。")) return 0;
+        int prev = rawTicksByPort(wheel, refPort);
         int firstSign = 0;
-        while (confirm(motor + " 手转 2–3 圈。让贴着弹道的轮面朝出球口移动，停稳后按 A。")) {
-            int current = ticks.getAsInt();
-            int delta = current - previous;
-            previous = current;
-            if (Math.abs((long) delta) < 2) {
-                telemetry.log().add("%s 编码器计数不足，检查接线后再试。", motor);
+        while (true) {
+            String prompt = firstSign == 0
+                    ? "【第 1 次手拨】沿出球方向拨动飞轮 2–3 圈（贴近弹道面朝出球口转），停稳后按 A。"
+                    : "【第 2 次确认】保持同一出球方向再拨 2–3 圈，停稳后按 A。";
+            if (!confirm(prompt)) return 0;
+            waitFlywheelStill(wheel, 0.6);
+            int curr = rawTicksByPort(wheel, refPort);
+            int delta = curr - prev;
+            prev = curr;
+            if (Math.abs(delta) < MIN_ENCODER_DELTA_TICKS) {
+                telemetry.log().add("编码器变化太小（%+d），请多拨几圈停稳后再按 A。", delta);
                 continue;
             }
             int sign = Integer.signum(delta);
-            if (firstSign == sign) return sign * directionSign(direction);
-            if (firstSign == 0) telemetry.log().add("已记录 %s，请沿同一方向再转一次。", motor);
-            else telemetry.log().add("%s 两次方向不同，请沿出球方向重复。", motor);
-            firstSign = sign;
+            if (firstSign == 0) {
+                firstSign = sign;
+                telemetry.log().add("已记录第 1 次（%+d ticks），请沿同一方向再拨一次。", delta);
+            } else if (firstSign == sign) {
+                return sign;
+            } else {
+                telemetry.log().add("两次手拨方向不一致！已以本次作为第 1 次，请沿出球方向再拨一次。");
+                firstSign = sign;
+            }
         }
-        return 0;
     }
 
-    private static int directionSign(Direction direction) {
-        return direction == Direction.FORWARD ? 1 : -1;
+    private int[] readIndependentHandDirections(Flywheel wheel, DirectionAnalysis analysis, String mappingLabel)
+            throws InterruptedException {
+        if (!confirm(mappingLabel + "。两轮完全停稳后按 A 记起点，之后每轮沿出球方向各手拨 2 次确认。")) return null;
+        int prev7 = wheel.rawPort7Ticks();
+        int prev8 = wheel.rawPort8Ticks();
+        int m7HandSign = 0, m8HandSign = 0;
+        int pendingMotor = 0, firstSign = 0;
+
+        while (m7HandSign == 0 || m8HandSign == 0) {
+            String todo = m7HandSign == 0 && m8HandSign == 0 ? "任意一个未标定飞轮 (m-7 或 m-8)"
+                    : (m7HandSign == 0 ? "m-7 所在飞轮" : "m-8 所在飞轮");
+            String prompt = pendingMotor == 0
+                    ? "【第 1 次手拨】沿出球方向拨动" + todo + " 2–3 圈，停稳后按 A（自动识别是哪颗电机）。"
+                    : String.format(Locale.ROOT, "【第 2 次确认】已识别刚刚是 m-%d，请沿同一出球方向再拨同一轮 2–3 圈，停稳后按 A。", pendingMotor);
+            if (!confirm(prompt)) return null;
+            waitFlywheelStill(wheel, 0.6);
+
+            int c7 = wheel.rawPort7Ticks(), c8 = wheel.rawPort8Ticks();
+            int d7 = c7 - prev7, d8 = c8 - prev8;
+            prev7 = c7;
+            prev8 = c8;
+
+            int dForM7 = analysis.m7EncPort == 7 ? d7 : d8;
+            int dForM8 = analysis.m8EncPort == 7 ? d7 : d8;
+            if (Math.max(Math.abs(dForM7), Math.abs(dForM8)) < MIN_ENCODER_DELTA_TICKS) {
+                telemetry.log().add("两路编码器均变化太小（m-7:%+d / m-8:%+d），请多拨几圈停稳后再按 A。", dForM7, dForM8);
+                continue;
+            }
+            int movedMotor = Math.abs(dForM7) >= Math.abs(dForM8) ? 7 : 8;
+            int delta = movedMotor == 7 ? dForM7 : dForM8;
+            int sign = Integer.signum(delta);
+
+            if ((movedMotor == 7 && m7HandSign != 0) || (movedMotor == 8 && m8HandSign != 0)) {
+                telemetry.log().add("m-%d 已完成两次确认，请改拨另一个未标定的飞轮。", movedMotor);
+                pendingMotor = 0;
+                firstSign = 0;
+                continue;
+            }
+
+            if (pendingMotor == 0 || pendingMotor != movedMotor) {
+                pendingMotor = movedMotor;
+                firstSign = sign;
+                telemetry.log().add("识别到 m-%d 第 1 次手拨（%+d ticks），请同向再拨一次同一轮。", movedMotor, delta);
+            } else if (sign == firstSign) {
+                if (movedMotor == 7) m7HandSign = sign;
+                else m8HandSign = sign;
+                telemetry.log().add("m-%d 两次出球方向一致，已确认！", movedMotor);
+                pendingMotor = 0;
+                firstSign = 0;
+            } else {
+                telemetry.log().add("m-%d 两次手拨方向不一致！已将本次记为第 1 次，请沿出球方向再拨一次。", movedMotor);
+                firstSign = sign;
+            }
+        }
+        return new int[]{m7HandSign, m8HandSign};
     }
 
     private boolean calibrateScale(Flywheel wheel) throws InterruptedException {
@@ -144,10 +377,11 @@ public final class FlywheelCalibration extends CalibrationOp {
         for (int pass = 0; pass < 4 && opModeIsActive(); pass++) {
             int turns = pass % 2 == 0 ? 5 : 3;
             if (!confirm("标记已对齐？A 记下起点。")) break;
-            int from = wheel.ticks();
+            int from7 = wheel.leftTicks();
+            int from8 = wheel.ticks();
             if (!confirm("沿同一方向用手转飞轮整 " + turns + " 圈，停在标记位置后按 A。")) break;
-            double observed = Math.abs((double) (wheel.ticks() - from)) / turns;
-            if (observed >= 1 && observed <= 500000) scales.add(observed);
+            double obs = Math.max(Math.abs(wheel.ticks() - from8), Math.abs(wheel.leftTicks() - from7)) / (double) turns;
+            if (obs >= 1 && obs <= 500000) scales.add(obs);
             else telemetry.log().add("编码器变化无效，检查接线后继续。");
             if (scales.size() >= 2 && scales.relativeSpread() <= 0.04) {
                 if (!save(CalibrationStore.FLYWHEEL_SCALE, scales.median())) return false;
@@ -408,77 +642,115 @@ public final class FlywheelCalibration extends CalibrationOp {
         return null;
     }
 
-    private boolean tunePid(Flywheel wheel, boolean freshCurve) throws InterruptedException {
+    /** On-Control-Hub physical-model SysId + digital-twin PID solver + 1 real verification pass. */
+    private boolean tunePid(Flywheel wheel) throws InterruptedException {
         double[] original = wheel.pidGains();
-        double[] incumbent = {
-                Maths.clip(original[0], PID_MIN[0], PID_MAX[0]),
-                Maths.clip(original[1], PID_MIN[1], PID_MAX[1]),
-                Maths.clip(original[2], PID_MIN[2], PID_MAX[2])
-        };
-        BayesianPidSearch search = new BayesianPidSearch(PID_MIN, PID_MAX, PID_SCALE, PID_SAFE_CENTER);
-        completedPidSearch = search;
-        pidTrials = 0;
+        double[] voltageModel = wheel.voltageModel();
+        if (voltageModel == null) {
+            pidSummary = "缺少 12V 前馈曲线，无法辨识";
+            return false;
+        }
+        List<Sample> step1 = new ArrayList<>();
+        List<Sample> coast = new ArrayList<>();
+        List<Sample> step2 = new ArrayList<>();
         boolean saved = false;
-        double[] history = freshCurve ? new double[0]
-                : store.readHistory(CalibrationStore.FLYWHEEL_PID_HISTORY, BayesianPidSearch.HISTORY_STRIDE,
-                        BayesianPidSearch.HISTORY_ROWS);
-        RobotLog.ii("BioBuzzCalibration",
-                "Flywheel PID search start: incumbent=[%.3f, %.3f, %.3f] historyRows=%d freshCurve=%b",
-                incumbent[0], incumbent[1], incumbent[2], history.length / BayesianPidSearch.HISTORY_STRIDE, freshCurve);
         try {
-            search.tune(incumbent,
-                    (gains, verification, pattern) -> flywheelTrial(wheel, gains, verification, pattern),
-                    () -> !active() || wheel.faulted(), history);
-            if (!active() || wheel.faulted()) {
-                pidSummary = wheel.faulted() ? "飞轮传感器/电机故障" : "飞轮 PID 测量已停止";
+            wheel.stop();
+            // 1. Pre-spin smoothly to 5.0V steady baseline (include tail 0.25s in step1 so step edge is captured)
+            runFor(1.6, (t, dt) -> {
+                wheel.sample();
+                if (wheel.faulted()) return false;
+                wheel.powerVolts(5.0, dt);
+                if (t >= 1.35) step1.add(new Sample(t - 1.6, wheel.deliveredVolts(), wheel.speed));
+                show("飞轮 SysId · 基线预热 5V", "%.0f RPM / %.2f V", wheel.rpm(), wheel.deliveredVolts());
+                return true;
+            });
+            if (!active() || wheel.faulted()) return false;
+
+            // 2. Step 1: 5V -> 11V direct step
+            runFor(1.2, (t, dt) -> {
+                wheel.sample();
+                if (wheel.faulted()) return false;
+                wheel.directVolts(11.0);
+                step1.add(new Sample(t, wheel.deliveredVolts(), wheel.speed));
+                show("飞轮 SysId · 阶跃激励 11V", "%.0f RPM / %.2f V", wheel.rpm(), wheel.deliveredVolts());
+                return true;
+            });
+            if (!active() || wheel.faulted()) return false;
+
+            // 3. Coast: FLOAT 0V for 1.0s (include tail 0.25s in step2 so step edge is captured)
+            runFor(1.0, (t, dt) -> {
+                wheel.sample();
+                if (wheel.faulted()) return false;
+                wheel.pulseCoast();
+                coast.add(new Sample(t, 0.0, wheel.speed));
+                if (t >= 0.75) step2.add(new Sample(t - 1.0, 0.0, wheel.speed));
+                show("飞轮 SysId · 自由滑行辨识阻尼", "%.0f RPM", wheel.rpm());
+                return true;
+            });
+            if (!active() || wheel.faulted()) return false;
+
+            // 4. Step 2: Re-accelerate at 10.5V
+            runFor(1.1, (t, dt) -> {
+                wheel.sample();
+                if (wheel.faulted()) return false;
+                wheel.directVolts(10.5);
+                step2.add(new Sample(t, wheel.deliveredVolts(), wheel.speed));
+                show("飞轮 SysId · 二次激励 10.5V", "%.0f RPM / %.2f V", wheel.rpm(), wheel.deliveredVolts());
+                return true;
+            });
+            wheel.stop();
+            if (!active() || wheel.faulted()) return false;
+
+            telemetry.addLine("正在主控端辨识飞轮惯量与延迟并寻优 PID...");
+            telemetry.update();
+
+            PlantModel plant = FlywheelSysIdOptimizer.identify(voltageModel, wheel.ticksPerRev, step1, coast, step2);
+            sysIdSummary = String.format(Locale.ROOT,
+                    "kA=%.2f V·s | 延迟 %.0f ms | 滑行 c0=%.2f, c1=%.2f | R²=%.3f (%.0f RPM)",
+                    plant.kA, 1000.0 * plant.delaySec, plant.coastC0, plant.coastC1, plant.fitR2, plant.fitRmseRpm);
+            telemetry.log().add("SysId: %s", sysIdSummary);
+            RobotLog.ii("BioBuzzCalibration", "Flywheel SysId: %s", sysIdSummary);
+
+            if (!Double.isFinite(plant.fitR2) || plant.fitR2 < 0.70) {
+                pidSummary = "模型拟合度 R² 过低 (" + String.format(Locale.ROOT, "%.3f", plant.fitR2) + ")，保留原 PID";
                 return false;
             }
-            if (search.searchCount() > 0) save(CalibrationStore.FLYWHEEL_PID_HISTORY, search.history());
 
-            BayesianPidSearch.Review best = search.bestCandidate();
-            BayesianPidSearch.Review baseReview = search.incumbent();
-            if (baseReview != null && baseReview.qualified() && (best == null || baseReview.score <= best.score)) {
-                best = baseReview;
-            }
-            boolean fallbackCandidate = false;
-            if (best == null) {
-                BayesianPidSearch.Review fallback = search.bestFallbackCandidate();
-                if (fallback == null) {
-                    pidSummary = "本轮缺少通过留出复测的 PID，保留原参数";
-                    RobotLog.ww("BioBuzzCalibration", "Flywheel PID search failed: no candidate qualified");
-                    return false;
-                }
-                best = fallback;
-                fallbackCandidate = true;
-            }
-            final BayesianPidSearch.Review selected = best;
-            String oldSteadyText = baseReview != null && Double.isFinite(baseReview.steadyError)
-                    ? String.format(Locale.ROOT, "%.0f RPM (%s)", baseReview.steadyError,
-                            baseReview.qualified() ? "通过" : baseReview.passed + "/" + BayesianPidSearch.VERIFICATION_ROUNDS)
-                    : "未通过";
-            String newSteadyText = Double.isFinite(selected.steadyError)
-                    ? String.format(Locale.ROOT, "%.0f RPM", selected.steadyError) : "未知";
-            String prompt = fallbackCandidate
-                    ? String.format(Locale.ROOT, "留出复测未满 %d/%d（可对比旧/新 PID）。A 仍保存最佳新 PID，B 保留原 PID。",
-                            BayesianPidSearch.VERIFICATION_ROUNDS, BayesianPidSearch.VERIFICATION_ROUNDS)
-                    : "请选择 PID。A 保存最佳新值，B 保留旧值。代价越低越好。";
-            if (selected != baseReview && !choosePid(prompt, search, selected,
-                    () -> telemetry.addData("稳态误差对比", "旧 %s / 新 %s", oldSteadyText, newSteadyText))) {
+            long optStart = System.nanoTime();
+            OptResult opt = FlywheelSysIdOptimizer.optimizePid(plant, wheel.ticksPerRev);
+            long optMs = (System.nanoTime() - optStart) / 1_000_000L;
+            double[] candidate = opt.gains;
+
+            // 5. Real-robot single closed-loop verification of candidate PID
+            double[] realVerify = verifyRealClosedLoop(wheel, candidate);
+            if (!active() || wheel.faulted()) return false;
+
+            String realText = Double.isFinite(realVerify[0])
+                    ? String.format(Locale.ROOT, "实测超调 +%.0f RPM | 掉速恢复约 %.2f s | 稳态误差 %.0f RPM",
+                    realVerify[0], realVerify[1], realVerify[2])
+                    : "实测未完成";
+            String simText = String.format(Locale.ROOT, "孪生仿真停稳 %.2f s | 超调 %.1f%% | 稳态 ±%.0f RPM (%d ms)",
+                    opt.simSettleSec, opt.simOvershootPct, opt.simSteadyRpm, optMs);
+
+            boolean accept = confirm("对比旧值与模型寻优 PID。A 保存新 12V PID，B 保留原 PID。", () -> {
+                telemetry.addData("物理模型", sysIdSummary);
+                telemetry.addData("原 PID P / I / D", "%.3f / %.3f / %.3f", original[0], original[1], original[2]);
+                telemetry.addData("新 PID P / I / D", "%.3f / %.3f / %.3f", candidate[0], candidate[1], candidate[2]);
+                telemetry.addData("模型仿真", simText);
+                telemetry.addData("真机复测", realText);
+            });
+            if (!accept) {
                 pidSummary = "用户选择保留原 PID";
                 return false;
             }
-            saved = active() && save(CalibrationStore.FLYWHEEL_VOLTAGE_PID, selected.gains);
-            double displayCost = selected.qualified() ? selected.score : selected.measuredScore;
-            String label = selected == baseReview ? "原 PID 通过复测"
-                    : selected.qualified() ? "已保存新 12V PID"
-                    : String.format(Locale.ROOT, "已确认保存新 12V PID（复测 %d/%d）",
-                            selected.passed, BayesianPidSearch.VERIFICATION_ROUNDS);
+            saved = active() && save(CalibrationStore.FLYWHEEL_VOLTAGE_PID, candidate);
             pidSummary = saved
-                    ? String.format(Locale.ROOT, "%s：P/I/D %.3f / %.3f / %.3f（代价 %.3f，稳态误差 %s）",
-                            label, selected.gains[0], selected.gains[1], selected.gains[2], displayCost, newSteadyText)
+                    ? String.format(Locale.ROOT, "已保存 P/I/D %.3f / %.3f / %.3f | %s",
+                    candidate[0], candidate[1], candidate[2], realText)
                     : "PID 写入失败";
             telemetry.log().add("%s", pidSummary);
-            RobotLog.ii("BioBuzzCalibration", "Flywheel PID result (saved=%b): %s", saved, pidSummary);
+            RobotLog.ii("BioBuzzCalibration", "Flywheel PID saved=%b: %s", saved, pidSummary);
             return saved;
         } finally {
             wheel.stop();
@@ -486,240 +758,77 @@ public final class FlywheelCalibration extends CalibrationOp {
         }
     }
 
-    private BayesianPidSearch.Result flywheelTrial(Flywheel wheel, double[] gains, boolean verification, int pattern)
-            throws InterruptedException {
+    /** Executes one real closed-loop step + drop recovery pass to verify candidate gains. */
+    private double[] verifyRealClosedLoop(Flywheel wheel, double[] gains) throws InterruptedException {
         double maxRpm = wheel.maxTargetRpmAtBattery();
-        if (maxRpm < 1600) {
-            return BayesianPidSearch.Result.unavailable("电池电压下飞轮上限过低");
-        }
-        double baseRatio = verification
-                ? VERIFY_BASE_RATIOS[pattern % VERIFY_BASE_RATIOS.length]
-                : SEARCH_BASE_RATIOS[pattern % SEARCH_BASE_RATIOS.length];
-        double deltaRpm = verification
-                ? Maths.clip(0.11 * maxRpm, 240.0, 400.0)
-                : Maths.clip(0.10 * maxRpm, 220.0, 380.0);
-        double baseRpm = Math.min(maxRpm - deltaRpm - 80.0, baseRatio * maxRpm);
-        if (baseRpm < 1000.0) {
-            baseRpm = Math.max(900.0, 0.50 * maxRpm);
-            deltaRpm = Math.min(deltaRpm, 0.20 * maxRpm);
-        }
-        double highRpm = Math.min(0.95 * maxRpm, baseRpm + deltaRpm);
-        deltaRpm = highRpm - baseRpm;
-        if (deltaRpm < 150.0) {
-            return BayesianPidSearch.Result.unavailable("阶跃幅值不足");
-        }
-
-        pidTrials++;
-        String mode = (verification ? "飞轮 PID 复测 " : "飞轮 PID 搜索 ") + pidTrials;
-        final double settleHold = 0.38;
-        final double evalHold = 0.15;
+        if (maxRpm < 1600.0) return new double[]{Double.NaN, Double.NaN, Double.NaN};
+        double baseRpm = Math.max(1100.0, 0.58 * maxRpm);
+        double highRpm = Math.min(0.92 * maxRpm, 0.72 * maxRpm);
+        if (highRpm - baseRpm < 150.0) return new double[]{Double.NaN, Double.NaN, Double.NaN};
 
         try {
             wheel.setRecoveryBoostEnabled(false);
-            // Pre-spin smoothly to baseRpm using known-good positioning gains
             wheel.setPidGains(POSITIONING_PID);
-            double[] preSpinHold = {0};
-            final double finalBaseRpm = baseRpm;
-            runFor(4.0, (t, dt) -> {
+            double[] hold = {0};
+            runFor(3.0, (t, dt) -> {
                 wheel.sample();
                 if (wheel.faulted()) return false;
-                wheel.requestRpm(finalBaseRpm);
-                double rpm = wheel.rpm();
-                double err = Math.abs(rpm - finalBaseRpm);
-                if (err <= Math.max(70.0, 0.035 * finalBaseRpm)) preSpinHold[0] += dt;
-                else if (err > Math.max(110.0, 0.06 * finalBaseRpm)) preSpinHold[0] = 0;
-                show(mode + " · 预热就位", "目标 %.0f / 当前 %.0f RPM", finalBaseRpm, rpm);
-                return preSpinHold[0] < 0.20;
+                wheel.requestRpm(baseRpm);
+                if (Math.abs(wheel.rpm() - baseRpm) <= Math.max(70.0, 0.035 * baseRpm)) hold[0] += dt;
+                else hold[0] = 0.0;
+                show("PID 真机复测 · 预热", "目标 %.0f / 当前 %.0f RPM", baseRpm, wheel.rpm());
+                return hold[0] < 0.20;
             });
-            if (!active() || wheel.faulted()) return null;
-            double currentRpm = wheel.rpm();
-            if (preSpinHold[0] < 0.20
-                    && (Math.abs(currentRpm - finalBaseRpm) > Math.max(150.0, 0.08 * finalBaseRpm)
-                            || highRpm - currentRpm < 120.0)) {
-                return BayesianPidSearch.Result.unavailable("基线转速未就位");
-            }
-            final double startBaseRpm = preSpinHold[0] >= 0.20 ? finalBaseRpm : currentRpm;
-            final double finalDeltaRpm = highRpm - startBaseRpm;
+            if (!active() || wheel.faulted()) return new double[]{Double.NaN, Double.NaN, Double.NaN};
 
-            // Subtest A: Closed-loop upward step response
             wheel.setPidGains(gains);
-            double durationA = 2.4;
-            StepScore scoreA = new StepScore(durationA);
-            double[] stateA = {wheel.rpm(), wheel.rpm(), 0}; // [peakRpm, endRpm, maxOvershoot]
-            double[] quietA = {0, 0}; // [time, errSum]
-            double[] tailA = {0, 0};  // [time, errSum]
-            boolean[] flagsA = new boolean[3]; // [readFailed, unsafe, oscillating]
-            int[] revStateA = {0, 0}; // [lastSign, reversals]
-            boolean[] crossedA = {false};
-            runFor(durationA, (t, dt) -> {
+            double[] stepStats = {0.0, 0.0, 0.0}; // [maxOverRpm, tailTime, tailAbsErrSum]
+            runFor(1.8, (t, dt) -> {
                 wheel.sample();
-                if (wheel.faulted()) {
-                    flagsA[0] = true;
-                    return false;
-                }
+                if (wheel.faulted()) return false;
                 wheel.requestRpm(highRpm);
                 double rpm = wheel.rpm();
-                stateA[0] = Math.max(stateA[0], rpm);
-                stateA[1] = rpm;
-                stateA[2] = Math.max(0.0, stateA[0] - highRpm);
-                if (stateA[2] > Math.max(380.0, 0.90 * finalDeltaRpm)) {
-                    flagsA[1] = true;
-                    return false;
+                stepStats[0] = Math.max(stepStats[0], rpm - highRpm);
+                if (t >= 1.2) {
+                    stepStats[1] += dt;
+                    stepStats[2] += Math.abs(rpm - highRpm) * dt;
                 }
-                if (rpm >= highRpm - 30.0) crossedA[0] = true;
-                if (crossedA[0]) {
-                    double err = rpm - highRpm;
-                    int sign = Math.abs(err) > 45.0 ? (err > 0 ? 1 : -1) : 0;
-                    if (sign != 0) {
-                        if (revStateA[0] != 0 && sign != revStateA[0]) revStateA[1]++;
-                        revStateA[0] = sign;
-                    }
-                    if (revStateA[1] >= 4) {
-                        flagsA[2] = true;
-                        return false;
-                    }
-                }
-                double progress = (rpm - startBaseRpm) / finalDeltaRpm;
-                boolean within = Math.abs(rpm - highRpm) <= Math.max(65.0, 0.025 * highRpm);
-                if (within) {
-                    quietA[0] += dt;
-                    quietA[1] += (rpm - highRpm) * dt;
-                } else {
-                    quietA[0] = Math.max(0.0, quietA[0] - 2.0 * dt);
-                    if (quietA[0] <= 0.0) quietA[1] = 0.0;
-                }
-                if (t >= durationA * 0.70) {
-                    tailA[0] += dt;
-                    tailA[1] += (rpm - highRpm) * dt;
-                }
-                scoreA.sampleLeaky(t, dt, progress, wheel.deliveredVolts() / BatteryVoltage.NOMINAL_VOLTS, within);
-                show(mode + " · 阶跃", "目标 %.0f / 当前 %.0f RPM / %.2f V", highRpm, rpm, wheel.deliveredVolts());
-                return !scoreA.finishIfSettled(settleHold);
+                show("PID 真机复测 · 阶跃", "目标 %.0f / 当前 %.0f RPM / %.2f V", highRpm, rpm, wheel.deliveredVolts());
+                return true;
             });
-            if (flagsA[0] || wheel.faulted()) return BayesianPidSearch.Result.unavailable("飞轮读数中断");
-            if (!active()) return null;
-            if (flagsA[1] || flagsA[2]) {
-                return new BayesianPidSearch.Result(9.0, -0.25, false,
-                        flagsA[2] ? "阶跃持续震荡" : String.format(Locale.US, "阶跃超调 +%.0f RPM", stateA[2]));
-            }
+            if (!active() || wheel.faulted()) return new double[]{Double.NaN, Double.NaN, Double.NaN};
 
-            // Subtest B: Simulated ball-drop recovery (pure closed-loop PID)
-            double targetDrop = Maths.clip(0.08 * highRpm, 180.0, 280.0);
-            double[] lowestRpm = {wheel.rpm()};
-            runFor(0.65, (t, dt) -> {
+            double dropTarget = highRpm - Maths.clip(0.08 * highRpm, 170.0, 260.0);
+            runFor(0.55, (t, dt) -> {
                 wheel.sample();
-                if (wheel.faulted()) {
-                    flagsA[0] = true;
-                    return false;
-                }
+                if (wheel.faulted()) return false;
                 wheel.pulseCoast();
-                lowestRpm[0] = Math.min(lowestRpm[0], wheel.rpm());
-                show(mode + " · 模拟掉速", "降至 %.0f / 目标 %.0f RPM", wheel.rpm(), highRpm);
-                return wheel.rpm() > highRpm - targetDrop;
+                show("PID 真机复测 · 模拟掉速", "%.0f / 目标 %.0f RPM", wheel.rpm(), highRpm);
+                return wheel.rpm() > dropTarget;
             });
-            if (flagsA[0] || wheel.faulted()) return BayesianPidSearch.Result.unavailable("飞轮读数中断");
-            if (!active()) return null;
+            if (!active() || wheel.faulted()) return new double[]{Double.NaN, Double.NaN, Double.NaN};
 
-            double dropDepth = Math.max(60.0, highRpm - lowestRpm[0]);
-            final double effectiveDrop = Math.max(140.0, dropDepth);
-            double durationB = 2.4;
-            StepScore scoreB = new StepScore(durationB);
-            double[] stateB = {wheel.rpm(), 0}; // [endRpm, maxOvershoot]
-            double[] quietB = {0, 0}; // [time, errSum]
-            double[] tailB = {0, 0};  // [time, errSum]
-            boolean[] unsafeB = {false, false}; // [overshoot, oscillating]
-            int[] revStateB = {0, 0};
-            boolean[] crossedB = {false};
-            runFor(durationB, (t, dt) -> {
+            double[] rec = {0.0, 1.8, 0.0}; // [quietTime, settleSec, doneFlag]
+            runFor(1.8, (t, dt) -> {
                 wheel.sample();
-                if (wheel.faulted()) {
-                    flagsA[0] = true;
-                    return false;
-                }
+                if (wheel.faulted()) return false;
                 wheel.requestRpm(highRpm);
                 double rpm = wheel.rpm();
-                stateB[0] = rpm;
-                stateB[1] = Math.max(stateB[1], rpm - highRpm);
-                if (stateB[1] > Math.max(380.0, 0.90 * effectiveDrop)) {
-                    unsafeB[0] = true;
-                    return false;
-                }
-                if (rpm >= highRpm - 30.0) crossedB[0] = true;
-                if (crossedB[0]) {
-                    double err = rpm - highRpm;
-                    int sign = Math.abs(err) > 45.0 ? (err > 0 ? 1 : -1) : 0;
-                    if (sign != 0) {
-                        if (revStateB[0] != 0 && sign != revStateB[0]) revStateB[1]++;
-                        revStateB[0] = sign;
+                stepStats[0] = Math.max(stepStats[0], rpm - highRpm);
+                if (Math.abs(rpm - highRpm) <= Math.max(60.0, 0.025 * highRpm)) {
+                    rec[0] += dt;
+                    if (rec[2] == 0.0 && rec[0] >= 0.15) {
+                        rec[1] = Math.max(0.0, t - 0.15);
+                        rec[2] = 1.0;
                     }
-                    if (revStateB[1] >= 4) {
-                        unsafeB[1] = true;
-                        return false;
-                    }
-                }
-                double progress = (rpm - lowestRpm[0]) / dropDepth;
-                boolean within = Math.abs(rpm - highRpm) <= Math.max(65.0, 0.025 * highRpm);
-                if (within) {
-                    quietB[0] += dt;
-                    quietB[1] += (rpm - highRpm) * dt;
                 } else {
-                    quietB[0] = Math.max(0.0, quietB[0] - 2.0 * dt);
-                    if (quietB[0] <= 0.0) quietB[1] = 0.0;
+                    rec[0] = 0.0;
                 }
-                if (t >= durationB * 0.70) {
-                    tailB[0] += dt;
-                    tailB[1] += (rpm - highRpm) * dt;
-                }
-                scoreB.sampleLeaky(t, dt, progress, wheel.deliveredVolts() / BatteryVoltage.NOMINAL_VOLTS, within);
-                show(mode + " · 回速恢复", "目标 %.0f / 当前 %.0f RPM / %.2f V", highRpm, rpm, wheel.deliveredVolts());
-                return !scoreB.finishIfSettled(settleHold);
+                show("PID 真机复测 · 掉速恢复", "目标 %.0f / 当前 %.0f RPM", highRpm, rpm);
+                return rec[2] == 0.0;
             });
-            if (flagsA[0] || wheel.faulted()) return BayesianPidSearch.Result.unavailable("飞轮读数中断");
-            if (!active()) return null;
-            if (unsafeB[0] || unsafeB[1]) {
-                return new BayesianPidSearch.Result(9.0, -0.25, false,
-                        unsafeB[1] ? "回速持续震荡" : String.format(Locale.US, "回速超调 +%.0f RPM", stateB[1]));
-            }
-
-            boolean arrivedA = Double.isFinite(scoreA.settlingTime(evalHold));
-            boolean arrivedB = Double.isFinite(scoreB.settlingTime(evalHold));
-            double allowedOverA = Math.max(130.0, 0.45 * finalDeltaRpm);
-            double allowedOverB = Math.max(160.0, 0.55 * effectiveDrop);
-            double overshootRatioA = stateA[2] / finalDeltaRpm;
-            double overshootRatioB = stateB[1] / effectiveDrop;
-            double marginA = 0.45 * (allowedOverA - stateA[2]) / allowedOverA;
-            double marginB = 0.45 * (allowedOverB - stateB[1]) / allowedOverB;
-            double progressMarginA = 0.45 * (scoreA.maxProgress() - 0.85) / 0.15;
-            double progressMarginB = 0.45 * (scoreB.maxProgress() - 0.85) / 0.15;
-            double margin = Math.min(Math.min(marginA, marginB), Math.min(progressMarginA, progressMarginB));
-            double steadyErrA = quietA[0] >= 0.10 ? Math.abs(quietA[1] / quietA[0])
-                    : tailA[0] >= 0.10 ? Math.abs(tailA[1] / tailA[0]) : Math.abs(stateA[1] - highRpm);
-            double steadyErrB = quietB[0] >= 0.10 ? Math.abs(quietB[1] / quietB[0])
-                    : tailB[0] >= 0.10 ? Math.abs(tailB[1] / tailB[0]) : Math.abs(stateB[0] - highRpm);
-            double steadyRpmErr = Math.max(steadyErrA, steadyErrB);
-            double steadyPenalty = 2.0 * (steadyRpmErr / Math.max(100.0, 0.03 * highRpm));
-            // Smooth cliff-free cost: ITAE + settling + overshoot + effort + steady error (no discrete +2.6 jump).
-            double costA = 1.6 * scoreA.normalizedItae() + 0.8 * scoreA.scoreWithSettlingTime(evalHold);
-            double costB = 1.6 * scoreB.normalizedItae() + 0.8 * scoreB.scoreWithSettlingTime(evalHold);
-            double cost = Math.min(9.0, 0.50 * (costA + costB) + steadyPenalty);
-            boolean settled = arrivedA && arrivedB;
-            String reason = "";
-            if (stateA[2] > allowedOverA) {
-                reason = String.format(Locale.US, "阶跃超调 +%.0f RPM (%.0f%%)", stateA[2], overshootRatioA * 100);
-            } else if (!arrivedA) {
-                reason = String.format(Locale.US, "阶跃未停稳 (差 %+.0f RPM)", stateA[1] - highRpm);
-            } else if (stateB[1] > allowedOverB) {
-                reason = String.format(Locale.US, "回速超调 +%.0f RPM (%.0f%%)", stateB[1], overshootRatioB * 100);
-            } else if (!arrivedB) {
-                reason = String.format(Locale.US, "回速未停稳 (差 %+.0f RPM)", stateB[0] - highRpm);
-            }
-            telemetry.log().add("飞轮第 %d 轮 %.3f，稳态误差 %.0f RPM，裕量 %+.2f%s",
-                    pidTrials, cost, steadyRpmErr, margin, settled && margin >= 0 ? "，停稳" : "");
-            RobotLog.ii("BioBuzzCalibration",
-                    "Flywheel trial %d (%s): P=%.3f I=%.3f D=%.3f base=%.0f high=%.0f cost=%.3f margin=%+.3f steady=%.0f RPM settled=%b fail=%s",
-                    pidTrials, verification ? "verify" : "search", gains[0], gains[1], gains[2],
-                    startBaseRpm, highRpm, cost, margin, steadyRpmErr, settled, reason);
-            return new BayesianPidSearch.Result(cost, margin, settled, reason, steadyRpmErr);
+            double steadyErr = stepStats[1] > 0.05 ? stepStats[2] / stepStats[1] : Math.abs(wheel.rpm() - highRpm);
+            return new double[]{stepStats[0], rec[1], steadyErr};
         } finally {
             wheel.setRecoveryBoostEnabled(true);
             wheel.stop();
@@ -728,6 +837,7 @@ public final class FlywheelCalibration extends CalibrationOp {
 
     private void testRecovery(Flywheel wheel) throws InterruptedException {
         Intake intake = new Intake(hardwareMap);
+        intake.setIdleReverseEnabled(false);
         double target = Math.min(RobotConfig.FLYWHEEL_TARGET_RPM, 0.96 * wheel.maxTargetRpmAtBattery());
         double[] drop = {Double.NaN, 0};
         boolean[] feeding = {false};

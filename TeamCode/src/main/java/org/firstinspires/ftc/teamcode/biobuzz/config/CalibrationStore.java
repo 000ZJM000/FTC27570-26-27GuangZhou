@@ -18,29 +18,20 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
-import java.util.Map;
 import java.util.Set;
 
 /** Calibration and shot-model JSON persistence with APK bundled asset fallback. */
 public final class CalibrationStore {
-    public static final String HOME = "turret_geometry";
-    public static final String TURRET_PLANT = "turret_quick_identification_v1";
-    public static final String TURRET_FRICTION_MAP = "turret_friction_by_angle_v2";
-    public static final String TURRET_PID = "turret_single_pid_bayes_v1";
-    public static final String TURRET_PID_STEADY_ERROR = "turret_pid_steady_error";
-    public static final String TURRET_PID_HISTORY = "turret_servo_pid_history_v1";
-    public static final String TURRET_COUPLED_DYNAMICS = "turret_chassis_state_ff_v1";
     public static final String FLYWHEEL_DIRECTIONS = "flywheel_directions_v1";
+    public static final String FLYWHEEL_ENCODERS = "flywheel_encoders_v1";
     public static final String FLYWHEEL_SCALE = "flywheel_scale";
     public static final String FLYWHEEL_MODEL = "flywheel_model";
     public static final String FLYWHEEL_VOLTAGE_MODEL = "flywheel_voltage_curve";
     public static final String FLYWHEEL_FULL_POWER_MODEL = "flywheel_model_full_power_v1";
     public static final String FLYWHEEL_PID = "flywheel_pid";
     public static final String FLYWHEEL_VOLTAGE_PID = "flywheel_12v_hybrid_pid_v1";
-    public static final String FLYWHEEL_PID_HISTORY = "flywheel_12v_pid_history_v4";
     public static final String TURN_LINEARITY = "drive_turn_linearity_v1";
     public static final String TURRET_SERVO_CALIB_FILE = "turret_servo_calib.json";
 
@@ -62,23 +53,6 @@ public final class CalibrationStore {
             JSONObject values = new JSONObject();
             try {
                 data.put("version", 1).put("values", values);
-                Map<String, ?> previous = context.getSharedPreferences("biobuzz_calibration_v1", Context.MODE_PRIVATE).getAll();
-                for (Map.Entry<String, ?> entry : previous.entrySet()) {
-                    if (!(entry.getValue() instanceof String)) continue;
-                    try {
-                        String raw = (String) entry.getValue();
-                        double[] numbers = raw.isEmpty() ? new double[0]
-                                : Arrays.stream(raw.split(",")).mapToDouble(Double::parseDouble).toArray();
-                        if (Maths.finite(numbers)) values.put(entry.getKey(), array(numbers));
-                    } catch (NumberFormatException ignored) {
-                        // A malformed legacy entry need not discard the other calibrations.
-                    }
-                }
-                Set<String> migratedStale = new LinkedHashSet<>();
-                for (String key : new String[]{TURRET_PLANT, TURRET_FRICTION_MAP, TURRET_PID, TURRET_COUPLED_DYNAMICS}) {
-                    if (values.has(key)) migratedStale.add(key);
-                }
-                data.put("turretStale", new JSONArray(migratedStale));
                 if (!new File(directory, CALIBRATION).exists()) writeJson(CALIBRATION, data);
             } catch (JSONException malformed) {
                 throw new IllegalStateException(malformed);
@@ -179,11 +153,6 @@ public final class CalibrationStore {
 
     public boolean save(String key, double... values) { return save(key, values, null, null); }
 
-    public boolean saveTurretPid(double[] gains, double steadyError) {
-        return gains.length == 3 && steadyError >= 0
-                && save(TURRET_PID, gains, TURRET_PID_STEADY_ERROR, new double[]{steadyError});
-    }
-
     public boolean saveShot(String key, double[] values, String id, double battery, double pitch) {
         return save(key, values, "shot_meta_" + id, new double[]{battery, pitch});
     }
@@ -192,19 +161,18 @@ public final class CalibrationStore {
         if (!Maths.finite(values) || extraValues != null && !Maths.finite(extraValues)) return false;
         if (FLYWHEEL_DIRECTIONS.equals(key)
                 && (values.length != 2 || Math.abs(values[0]) != 1 || Math.abs(values[1]) != 1)) return false;
+        if (FLYWHEEL_ENCODERS.equals(key)
+                && (values.length != 3 || (values[0] != 7 && values[0] != 8)
+                || (values[1] != 7 && values[1] != 8)
+                || (values[2] != 0 && values[2] != 1))) return false;
         synchronized (LOCK) {
             try {
                 JSONObject latest = readCalibration();
                 if (latest != null) data = latest;
                 JSONObject changed = new JSONObject(data.toString());
                 JSONObject records = changed.getJSONObject("values");
-                Set<String> stale = staleKeys(changed);
-                markDependents(key, values, stale);
-                stale.remove(key);
-                if (TURRET_PID.equals(key)) records.remove(TURRET_PID_STEADY_ERROR);
                 if (extra != null) records.put(extra, array(extraValues));
                 records.put(key, array(values));
-                changed.put("turretStale", new JSONArray(stale));
                 if (!writeJson(CALIBRATION, changed)) return false;
                 data = changed;
                 return true;
@@ -215,21 +183,6 @@ public final class CalibrationStore {
         }
     }
 
-    private void markDependents(String key, double[] values, Set<String> stale) {
-        double[] old = readExact(key, values.length);
-        boolean home = HOME.equals(key) && values.length == 4 && old != null;
-        boolean signs = home && (values[0] != old[0] || values[1] != old[1]);
-        boolean span = home && Math.abs(values[2] - old[2]) > Math.toRadians(2);
-        boolean plant = TURRET_PLANT.equals(key) && !Arrays.equals(values, old);
-        boolean friction = TURRET_FRICTION_MAP.equals(key) && !Arrays.equals(values, old);
-        if (signs && has(TURRET_PLANT)) stale.add(TURRET_PLANT);
-        if ((signs || span || plant) && has(TURRET_FRICTION_MAP)) stale.add(TURRET_FRICTION_MAP);
-        if (signs || span || plant || friction) {
-            if (has(TURRET_PID)) stale.add(TURRET_PID);
-            if (has(TURRET_COUPLED_DYNAMICS)) stale.add(TURRET_COUPLED_DYNAMICS);
-        }
-    }
-
     static JSONArray array(double[] values) throws JSONException {
         JSONArray array = new JSONArray();
         for (double value : values) array.put(value);
@@ -237,34 +190,6 @@ public final class CalibrationStore {
     }
 
     public boolean has(String key) { return data.optJSONObject("values").has(key); }
-    public boolean turretStale() { return !staleKeys(data).isEmpty(); }
-    public boolean isTurretKeyStale(String key) { return staleKeys(data).contains(key); }
-
-    public String turretStaleSummary() {
-        Set<String> keys = staleKeys(data);
-        if (keys.isEmpty()) return "";
-        StringBuilder summary = new StringBuilder();
-        for (String key : keys) {
-            if (summary.length() > 0) summary.append("、");
-            summary.append(describeStaleKey(key));
-        }
-        return summary.toString();
-    }
-
-    private static String describeStaleKey(String key) {
-        if (TURRET_PLANT.equals(key)) return "02动力学";
-        if (TURRET_FRICTION_MAP.equals(key)) return "02摩擦";
-        if (TURRET_PID.equals(key)) return "05 PID";
-        if (TURRET_COUPLED_DYNAMICS.equals(key)) return "03联动";
-        return key;
-    }
-
-    private static Set<String> staleKeys(JSONObject document) {
-        Set<String> keys = new LinkedHashSet<>();
-        JSONArray stored = document.optJSONArray("turretStale");
-        if (stored != null) for (int i = 0; i < stored.length(); i++) keys.add(stored.optString(i));
-        return keys;
-    }
 
     public boolean clearLegacyShotPoints() {
         synchronized (LOCK) {

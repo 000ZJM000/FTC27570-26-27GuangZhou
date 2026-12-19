@@ -81,6 +81,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
             turret = new Turret(hardwareMap, store, battery);
             flywheel = new Flywheel(hardwareMap, store, battery);
             intake = new Intake(hardwareMap);
+            intake.setIdleReverseEnabled(false);
             shot = new ShotSequence(turret, flywheel, intake, true);
 
             turret.teachingMode(true);
@@ -104,12 +105,9 @@ public final class ShotFieldCalibration extends LinearOpMode {
                 initPrevious = initCurrent;
                 initCurrent = swap;
 
-                telemetry.addLine("方向键左 / 右选半场。将云台轻摆到最右端后按 START。");
+                telemetry.addLine("方向键左 / 右选半场。按 START 自动锁定正前（01 位置舵机无需摆零）。");
                 telemetry.addData("3 × 6", rightHalf ? "右半场（右坐标 3–6 格）" : "左半场（右坐标 0–3 格）");
                 telemetry.addData("射界文件", jsonFilesStatus());
-                if (store.turretStale()) {
-                    telemetry.addLine("云台参数已过期（" + store.turretStaleSummary() + "），建议先重跑对应校准");
-                }
                 if (flywheel.rpmCalibrated()) {
                     double[] gains = flywheel.pidGains();
                     telemetry.addData("飞轮 PID", "%s  %.3f / %.3f / %.3f",
@@ -117,7 +115,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
                 }
                 telemetry.addLine("START+X 一键删除 records/model JSON | START后 L3 切数据查看");
                 telemetry.addLine(status);
-                if (!turret.calibrated()) telemetry.addLine("试射前先完成 01 云台舵机自动校准。");
+                if (!turret.calibrated()) telemetry.addLine("试射前先完成 01 云台舵机零点校准。");
                 if (!flywheel.rpmCalibrated()) telemetry.addLine("试射前先完成 04 飞轮 RPM 标定。");
                 telemetry.update();
                 lights.tick();
@@ -125,7 +123,10 @@ public final class ShotFieldCalibration extends LinearOpMode {
             }
             if (!opModeIsActive()) return;
             loop.beginFrame();
-            if (turret.calibrated()) turret.homeAtRight();
+            if (turret.calibrated()) {
+                turret.engageAt(turret.nearestForwardPhi());
+                brake = true;
+            }
             field = new ShotVectorField(store, rightHalf);
             ShotMap.exportRecords(store);
             refreshDataView();
@@ -137,7 +138,8 @@ public final class ShotFieldCalibration extends LinearOpMode {
             try {
                 stopFeed();
             } finally {
-                if (turret != null) ControlLoop.safeStop("云台", () -> turret.teachingMode(false));
+                if (turret != null) ControlLoop.safeStop("云台", () -> turret.teachingMode(true));
+                ControlLoop.disableAllServos(hardwareMap);
                 if (lights != null) ControlLoop.safeStop("尾灯", lights::stop);
             }
         }
@@ -161,11 +163,10 @@ public final class ShotFieldCalibration extends LinearOpMode {
             double dt = Maths.clip(rawDt, 0.001, 0.25);
             lastTime = now;
 
-            turret.sample(dt);
             if (isStopRequested()) break;
 
             handleControls(currG1, prevG1, currG2, prevG2, now);
-            updateTurretMotion(now, dt);
+            updateTurretMotion(currG1, now, dt);
             updateShootingLoop(currG1, now, dt);
             updateLights();
 
@@ -197,11 +198,6 @@ public final class ShotFieldCalibration extends LinearOpMode {
                 cancelWaitRelease = currG1.right_trigger > TRIGGER_THRESHOLD;
                 return;
             }
-            if (turret.softHoming()) {
-                turret.cancelSoftHome();
-                status = "已取消右端寻零";
-                return;
-            }
             if (Double.isFinite(holdTarget)) {
                 endHoldMove(previewMove ? "预瞄已取消" : "微调已停止");
                 return;
@@ -225,24 +221,6 @@ public final class ShotFieldCalibration extends LinearOpMode {
             handleDataViewControls(currG1, prevG1);
             return;
         }
-
-        // Deputy B: toggle one-button soft right-stop homing (matching TeleOp)
-        if (!currG2.start && currG2.b && !prevG2.b && turret != null) {
-            if (turret.softHoming()) {
-                turret.cancelSoftHome();
-                status = "已取消右端寻零";
-                gamepad2.rumble(60);
-            } else if (turret.calibrated()) {
-                holdTarget = Double.NaN;
-                setBrake(true);
-                if (turret.startSoftHome()) {
-                    status = "正在回右端自动寻零（再按副手 B 取消）";
-                    gamepad2.rumble(80);
-                }
-            }
-            return;
-        }
-        if (turret.softHoming()) return;
 
         // Deputy RPM fine trim & yaw fine/large nudges (matching TeleOp without drive)
         double g2RpmStep = 0;
@@ -283,7 +261,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
                 return;
             }
             if (currG2.a && !prevG2.a) {
-                moveTurretTo(turret.forwardAngle(), now, false, "正在回正前零位");
+                moveTurretTo(turret.nearestForwardPhi(), now, false, "正在回正前零位");
                 return;
             }
         }
@@ -358,57 +336,52 @@ public final class ShotFieldCalibration extends LinearOpMode {
     }
 
     private void nudgeTurret(double deltaRad, double now) {
-        if (!turret.calibrated() || !turret.encoderReady() || !turret.motorResponding()) {
-            status = "云台反馈未就绪";
+        if (!turret.calibrated() || !turret.motorResponding()) {
+            status = "云台未就绪";
             return;
         }
         double base = Double.isFinite(holdTarget) ? holdTarget : turret.angle;
-        double desired = Maths.clip(base + deltaRad,
-                RobotConfig.TURRET_MARGIN, turret.span() - RobotConfig.TURRET_MARGIN);
+        double desired = Maths.clip(base + deltaRad, turret.minPhiRad(), turret.maxPhiRad());
         String msg = String.format(Locale.ROOT, "微调云台至 %+.1f°（左为正）",
-                Math.toDegrees(Maths.wrap(desired - turret.forwardAngle())));
+                Math.toDegrees(Maths.wrap(desired)));
         moveTurretTo(desired, now, false, msg);
     }
 
-    private void moveTurretTo(double targetAngle, double now, boolean preview, String message) {
-        if (!turret.calibrated() || !turret.encoderReady() || !turret.motorResponding()) {
-            status = "云台反馈未就绪";
+    private void moveTurretTo(double targetPhiRad, double now, boolean preview, String message) {
+        if (!turret.calibrated() || !turret.motorResponding()) {
+            status = "云台未就绪";
             return;
         }
         setBrake(true);
-        holdTarget = Maths.clip(targetAngle, RobotConfig.TURRET_MARGIN, turret.span() - RobotConfig.TURRET_MARGIN);
-        holdUntil = now + (preview ? 3.5 : 2.5);
+        holdTarget = Maths.clip(targetPhiRad, turret.minPhiRad(), turret.maxPhiRad());
+        holdUntil = now + (preview ? 2.5 : 1.5);
         previewMove = preview;
         pending = null;
         status = message;
     }
 
-    private void updateTurretMotion(double now, double dt) {
+    private void updateTurretMotion(Gamepad currG1, double now, double dt) {
         if (shooting) return;
-        if (turret.softHoming()) {
-            Turret.SoftHomeResult result = turret.updateSoftHome(dt);
-            if (result == Turret.SoftHomeResult.SUCCEEDED) {
-                status = "云台右端寻零完成（按 X 松刹车可手摆）";
-                gamepad2.rumble(150);
-                gamepad1.rumble(100);
-            } else if (result == Turret.SoftHomeResult.FAILED) {
-                status = "右端寻零失败，请检查编码器或手动摆零";
-                gamepad2.rumble(0.5, 0.5, 250);
-            }
+        double rawStick = !dataViewMode && brake ? Maths.deadband(-currG1.right_stick_x) : 0.0;
+        if (rawStick != 0.0 && turret.calibrated()) {
+            holdTarget = Double.NaN;
+            previewMove = false;
+            pending = null;
+            double rate = rawStick * (0.25 + 0.75 * rawStick * rawStick) * Math.toRadians(90.0);
+            turret.slewBy(rate * dt, dt);
             return;
         }
         if (!Double.isFinite(holdTarget)) return;
-        if (now >= holdUntil || !turret.encoderReady() || !turret.motorResponding()) {
-            endHoldMove(previewMove ? "预瞄未到位，可手动微调" : "微调超时，可按 X 手调");
-        } else if (Math.abs(turret.angle - holdTarget) <= Math.toRadians(0.9) && turret.stableForShot()) {
-            endHoldMove(previewMove ? "预瞄完成，按 X 松刹车微调" : "云台微调到位");
+        if (now >= holdUntil || !turret.ready()) {
+            endHoldMove(previewMove ? "预瞄超时" : "微调超时");
+        } else if (Math.abs(turret.angle - holdTarget) <= Math.toRadians(0.5) && turret.stableForShot()) {
+            endHoldMove(previewMove ? "预瞄完成，可用右摇杆或副手微调" : "云台微调到位");
         } else {
-            turret.control(holdTarget, 0, dt);
+            turret.moveToPhi(holdTarget, dt);
         }
     }
 
     private void endHoldMove(String message) {
-        turret.stop();
         holdTarget = Double.NaN;
         previewMove = false;
         status = message;
@@ -421,12 +394,11 @@ public final class ShotFieldCalibration extends LinearOpMode {
             cancelWaitRelease = true;
             return;
         }
-        if (turret.softHoming()) turret.cancelSoftHome();
         holdTarget = Double.NaN;
         previewMove = false;
         setBrake(true);
         if (!brake) {
-            status = "云台刹车上锁失败，检查电机";
+            status = "云台舵机使能失败，检查接线";
             cancelWaitRelease = true;
             return;
         }
@@ -449,7 +421,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
 
     private void updateShootingLoop(Gamepad currG1, double now, double dt) {
         boolean triggerPressed = !dataViewMode && !currG1.start && currG1.right_trigger > TRIGGER_THRESHOLD;
-        boolean keepSpinning = hotSpinIdle && !dataViewMode && !turret.softHoming()
+        boolean keepSpinning = hotSpinIdle && !dataViewMode
                 && flywheel.rpmCalibrated() && !flywheel.faulted() && targetRpm > 0;
         boolean idleWhenNotFiring = !keepSpinning || rpmLockEnabled;
         boolean stopWhenIdle = !keepSpinning;
@@ -474,8 +446,8 @@ public final class ShotFieldCalibration extends LinearOpMode {
             return;
         }
 
-        // Actively brake & hold turret at the aimed angle while spinning up and feeding
-        turret.control(lockedTurretAngle, 0, dt);
+        // Hold positional servos steady at the aimed angle while spinning up and feeding
+        turret.moveToPhi(lockedTurretAngle, dt);
 
         boolean releaseShot = shot.update(true, false, false, false, false, targetRpm, rpmLockEnabled,
                 idleWhenNotFiring, true, settleSec, false, strictTol);
@@ -546,8 +518,8 @@ public final class ShotFieldCalibration extends LinearOpMode {
             lights.update(blockerOpen ? RearStatusLed.State.AIMED_LOCKED : RearStatusLed.State.CAL_RUNNING);
             return;
         }
-        boolean fault = !turret.calibrated() || !turret.isHomed() || !turret.encoderReady()
-                || !turret.motorResponding() || !flywheel.rpmCalibrated() || flywheel.faulted() || !flywheel.hasBlocker();
+        boolean fault = !turret.calibrated() || !turret.ready()
+                || !flywheel.rpmCalibrated() || flywheel.faulted() || !flywheel.hasBlocker();
         if (fault) lights.update(RearStatusLed.State.FAULT);
         else lights.update(brake ? RearStatusLed.State.CAL_WAIT : RearStatusLed.State.DRIVE);
     }
@@ -560,13 +532,12 @@ public final class ShotFieldCalibration extends LinearOpMode {
         packet.put("rpm_lock", rpmLockEnabled ? 1 : 0);
         packet.put("hot_spin_idle", hotSpinIdle ? 1 : 0);
         if (turret != null) {
-            packet.put("turret_angle_deg", Math.toDegrees(turret.angle));
+            packet.put("turret_phi_deg", Math.toDegrees(turret.angle));
+            packet.put("turret_bore_deg", Math.toDegrees(turret.boreRelative()));
             packet.put("turret_target_deg", Math.toDegrees(Double.isFinite(holdTarget) ? holdTarget
                     : shooting ? lockedTurretAngle : turret.angle));
-            packet.put("turret_rate_deg_s", Math.toDegrees(turret.speed));
-            packet.put("turret_cmd", turret.output());
-            packet.put("turret_duty", turret.actualDuty());
-            packet.put("turret_active_sensors", turret.activeSensorCount());
+            packet.put("turret_ramping", turret.isRamping() ? 1 : 0);
+            packet.put("turret_logical_u", turret.lastLogicalU());
         }
         if (flywheel != null && flywheel.rpmCalibrated()) {
             packet.put("flywheel_rpm", flywheel.rpm());
@@ -678,8 +649,8 @@ public final class ShotFieldCalibration extends LinearOpMode {
     }
 
     private void startPreview(ShotVectorField.Refinement point, double now) {
-        if (!turret.calibrated() || !turret.encoderReady() || !turret.motorResponding()) {
-            status = "云台反馈未就绪";
+        if (!turret.calibrated() || !turret.motorResponding()) {
+            status = "云台未就绪";
             return;
         }
         double x = point == null ? field.centerRightTiles(column) : point.rightTiles;
@@ -688,12 +659,12 @@ public final class ShotFieldCalibration extends LinearOpMode {
         ShotVectorField.Vector guess = model.preview(x, y);
         double bearing = guess != null ? guess.bearing()
                 : FieldTargets.fromPose(y * RobotConfig.TILE_MM, -x * RobotConfig.TILE_MM, 0).bearing;
-        double angle = turret.previewAngle(bearing);
-        if (!Double.isFinite(angle)) {
+        double phi = turret.previewPhi(bearing);
+        if (!Double.isFinite(phi)) {
             status = "预瞄目标超出云台安全行程";
             return;
         }
-        moveTurretTo(angle, now, true, "云台预瞄中，B 取消");
+        moveTurretTo(phi, now, true, "云台预瞄中，B 取消");
     }
 
     private void toggleRefinements() {
@@ -746,10 +717,9 @@ public final class ShotFieldCalibration extends LinearOpMode {
 
     private String shotBlocker() {
         if (selectedUnreachable()) return "当前点不可达，Y 解除标记";
-        if (!turret.calibrated()) return "需要先运行 02 标定云台";
-        if (!turret.isHomed()) return "云台零位读取失败，重新 INIT 并摆到最右端";
-        if (!turret.encoderReady() || !turret.motorResponding()) return "云台编码器或电机不可用";
-        if (turret.angle < RobotConfig.TURRET_MARGIN || turret.angle > turret.span() - RobotConfig.TURRET_MARGIN) {
+        if (!turret.calibrated()) return "需要先运行 01 标定云台";
+        if (!turret.ready()) return "云台舵机未锁位，按 X 使能后再试";
+        if (turret.angle < turret.minPhiRad() - 1e-3 || turret.angle > turret.maxPhiRad() + 1e-3) {
             return "云台太靠近行程端点，请手动调角";
         }
         if (!flywheel.rpmCalibrated()) return "需要先运行 04 标定飞轮 RPM";
@@ -788,8 +758,8 @@ public final class ShotFieldCalibration extends LinearOpMode {
             telemetry.addLine("车头朝场地正前，车身两条边沿着接缝，整车放在这块地垫内。");
         }
         telemetry.addData("云台", "%s · %s",
-                turret.motorResponding() ? (turret.softHoming() ? "回零中" : brake ? "刹车" : "可手摆") : "电机不可用",
-                turret.encoderReady() ? String.format("%+.1f°（左为正）", Math.toDegrees(turret.boreRelative())) : "角度不可用");
+                turret.motorResponding() ? (brake ? "锁位" : "已脱力(无编码)") : "舵机不可用",
+                turret.ready() ? String.format("%+.1f°（左为正）", Math.toDegrees(turret.boreRelative())) : "未锁位");
         if (flywheel.rpmCalibrated()) {
             double[] gains = flywheel.pidGains();
             telemetry.addData("飞轮 实际 / 设定 / 上限", hotSpinIdle
@@ -818,7 +788,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
         showVector("当前点已保存", point == null ? field.at(column, row) : field.at(point));
         if (point == null) showGrid();
         telemetry.addLine(point == null ? "方向键选格 | Back 四角精测 | L3 查看数据" : "方向键左/右换角 | Back 回格心 | L3 查看数据");
-        telemetry.addLine("LB/RB −/+25 | X 刹车/松开 | R3 预瞄 | 副手 上下±25RPM 左右±0.5° LB/RB±5° A回前 B寻零 X切模式 Y切热转");
+        telemetry.addLine("右摇杆横/副手调云台 | LB/RB −/+25 | X 锁位/脱力 | R3 预瞄 | 副手 A回前 X切模式 Y切热转");
         telemetry.addLine("按住 RT 锁台试射（高速直射同步手动默认）| A 保存 | Y 不可达 | B 取消");
         telemetry.addLine("START+X 删records/model JSON | START+Y 清旧v1 | START+Back 全清");
         telemetry.update();

@@ -2,68 +2,119 @@ package org.firstinspires.ftc.teamcode.biobuzz.subsystems;
 
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.RobotLog;
 import org.firstinspires.ftc.teamcode.biobuzz.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.biobuzz.core.ControlLoop;
 import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 
-/** Intake / feed motor + SL/SR lift servos + auxiliary FR/FL task servos. */
+/**
+ * Dual-motor intake/feed subsystem (m-5 main feed/intake + m-6 intake roller) plus FR/FL task servos.
+ * Default target power is 0.8, and m-5 applies a configurable 1.0s startup ramp when spinning up.
+ */
 public final class Intake {
     private final DcMotor motor;
-    private final Servo sl, sr;
-    private boolean lowered;
-    private double raisedAt;
+    private final DcMotor roller;
+    private boolean idleReverseEnabled = true;
     private double power;
+    private double rollerPower;
+    private double lastUpdateTime = Maths.time();
 
     public Intake(HardwareMap map) {
         motor = map.get(DcMotor.class, RobotConfig.INTAKE);
-        motor.setPower(0);
-        motor.setDirection(RobotConfig.INTAKE_DIRECTION);
-        motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        sl = map.get(Servo.class, RobotConfig.INTAKE_LEFT_SERVO);
-        sr = map.get(Servo.class, RobotConfig.INTAKE_RIGHT_SERVO);
-        sl.setPosition(RobotConfig.SL_UP);
-        sr.setPosition(RobotConfig.SR_UP);
-        raisedAt = Maths.time();
+        configureMotor(motor, RobotConfig.INTAKE_DIRECTION);
+        roller = map.tryGet(DcMotor.class, RobotConfig.INTAKE_ROLLER);
+        if (roller != null) {
+            configureMotor(roller, RobotConfig.INTAKE_ROLLER_DIRECTION);
+        }
+    }
+
+    private static void configureMotor(DcMotor m, DcMotor.Direction direction) {
+        m.setPower(0);
+        m.setDirection(direction);
+        m.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+    }
+
+    public boolean hasRoller() {
+        return roller != null;
+    }
+
+    public void setIdleReverseEnabled(boolean enabled) {
+        idleReverseEnabled = enabled;
+        if (!enabled && rollerPower != 0.0 && power == 0.0) {
+            setRollerPower(0.0);
+        }
     }
 
     public boolean readyToFeed() {
-        return !lowered && power >= 0 && Maths.time() - raisedAt >= RobotConfig.INTAKE_RAISE_SETTLE_SECONDS;
+        return power >= 0.0;
     }
 
     public void set(boolean intakeRequested, boolean shotRequested, boolean reverseRequested) {
-        boolean lower = intakeRequested && !shotRequested && !reverseRequested;
-        boolean raising = lowered && !lower;
-        if (raising || (!lower && !shotRequested && !reverseRequested)) setPower(0);
-        sl.setPosition(lower ? RobotConfig.SL_INTAKE : RobotConfig.SL_UP);
-        sr.setPosition(lower ? RobotConfig.SR_INTAKE : RobotConfig.SR_UP);
-        if (raising) {
-            raisedAt = Maths.time();
-            RobotLog.ii("BioBuzzShot", "SL/SR raised");
+        double now = Maths.time();
+        double dt = Maths.clip(now - lastUpdateTime, 0.0, 0.25);
+        lastUpdateTime = now;
+
+        double rollerSign = RobotConfig.INTAKE_ROLLER_INVERT ? -1.0 : 1.0;
+        double rollerFwd = rollerSign * Maths.clip(Math.abs(RobotConfig.INTAKE_ROLLER_POWER), 0.0, 1.0);
+        double rollerRev = -rollerSign * Maths.clip(Math.abs(RobotConfig.INTAKE_ROLLER_IDLE_REVERSE_POWER), 0.0, 1.0);
+        double idleRoller = idleReverseEnabled ? rollerRev : 0.0;
+
+        double targetChute;
+        double targetRoller;
+        if (reverseRequested) {
+            targetChute = -Maths.clip(Math.abs(RobotConfig.INTAKE_REVERSE_POWER), 0.0, 1.0);
+            targetRoller = rollerRev;
+        } else if (shotRequested) {
+            if (power <= 0.0) RobotLog.ii("BioBuzzShot", "m-5 feed ramping toward %.2f", RobotConfig.FEED_POWER);
+            targetChute = Maths.clip(RobotConfig.FEED_POWER, 0.0, 1.0);
+            targetRoller = idleRoller;
+        } else if (intakeRequested) {
+            targetChute = Maths.clip(RobotConfig.INTAKE_POWER, 0.0, 1.0);
+            targetRoller = rollerFwd;
+        } else {
+            targetChute = 0.0;
+            targetRoller = idleRoller;
         }
-        lowered = lower;
-        if (reverseRequested) setPower(-RobotConfig.INTAKE_REVERSE_POWER);
-        else if (shotRequested) {
-            boolean starting = power != RobotConfig.FEED_POWER;
-            setPower(readyToFeed() ? RobotConfig.FEED_POWER : 0);
-            if (starting && power > 0) RobotLog.ii("BioBuzzShot", "m-5 feed at %.2f", power);
-        } else if (lowered) setPower(RobotConfig.INTAKE_POWER);
+
+        double nextPower = computeRampedChutePower(power, targetChute, dt, RobotConfig.INTAKE_RAMP_SECONDS);
+        setPower(nextPower);
+        setRollerPower(targetRoller);
+    }
+
+    /** Pure helper: 1.0s startup ramp on m-5 chute motor when accelerating; instant 0 on stop. */
+    public static double computeRampedChutePower(double current, double target, double dt, double rampSeconds) {
+        if (target == 0.0) return 0.0;
+        if (rampSeconds <= 1e-3) return target;
+        double base = (current * target < 0.0) ? 0.0 : current;
+        double maxStep = Math.abs(target) * (Math.max(0.0, dt) / rampSeconds);
+        double diff = target - base;
+        if (Math.abs(diff) <= maxStep) return target;
+        return base + Math.copySign(maxStep, diff);
     }
 
     public void stop() {
         ControlLoop.safeStop(RobotConfig.INTAKE, () -> motor.setPower(0));
-        ControlLoop.safeStop(RobotConfig.INTAKE_LEFT_SERVO, () -> sl.setPosition(RobotConfig.SL_UP));
-        ControlLoop.safeStop(RobotConfig.INTAKE_RIGHT_SERVO, () -> sr.setPosition(RobotConfig.SR_UP));
-        if (lowered) raisedAt = Maths.time();
-        lowered = false;
-        power = 0;
+        if (roller != null) {
+            ControlLoop.safeStop(RobotConfig.INTAKE_ROLLER, () -> roller.setPower(0));
+        }
+        power = 0.0;
+        rollerPower = 0.0;
+        lastUpdateTime = Maths.time();
     }
 
     private void setPower(double next) {
+        if (power == next) return;
         motor.setPower(next);
         power = next;
+    }
+
+    private void setRollerPower(double next) {
+        if (roller == null || rollerPower == next) return;
+        roller.setPower(next);
+        rollerPower = next;
     }
 
     /** Paired FR / FL auxiliary servos. */
@@ -78,6 +129,12 @@ public final class Intake {
             left = map.tryGet(Servo.class, RobotConfig.TASK_LEFT_SERVO);
             if (right != null) right.setPosition(RobotConfig.FR_INIT);
             if (left != null) left.setPosition(RobotConfig.FL_INIT);
+        }
+
+        public void moveToInit() {
+            if (right != null) right.setPosition(RobotConfig.FR_INIT);
+            if (left != null) left.setPosition(RobotConfig.FL_INIT);
+            position = Position.INIT;
         }
 
         public void moveToHome() {
@@ -112,11 +169,17 @@ public final class Intake {
 
         public boolean configured() { return right != null && left != null; }
 
+        public void relax() {
+            if (right instanceof PwmControl) {
+                ControlLoop.safeStop(RobotConfig.TASK_RIGHT_SERVO, ((PwmControl) right)::setPwmDisable);
+            }
+            if (left instanceof PwmControl) {
+                ControlLoop.safeStop(RobotConfig.TASK_LEFT_SERVO, ((PwmControl) left)::setPwmDisable);
+            }
+        }
+
         public void stop() {
-            if (position == Position.INIT) return;
-            if (right != null) ControlLoop.safeStop(RobotConfig.TASK_RIGHT_SERVO, () -> right.setPosition(RobotConfig.FR_HOME));
-            if (left != null) ControlLoop.safeStop(RobotConfig.TASK_LEFT_SERVO, () -> left.setPosition(RobotConfig.FL_HOME));
-            position = Position.HOME;
+            relax();
         }
 
         public String status() {

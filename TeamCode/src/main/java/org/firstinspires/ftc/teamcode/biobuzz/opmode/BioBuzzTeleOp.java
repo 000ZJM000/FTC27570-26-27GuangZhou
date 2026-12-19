@@ -59,99 +59,67 @@ public final class BioBuzzTeleOp extends LinearOpMode {
         boolean startedTeleOp = false;
         try (ControlLoop loop = new ControlLoop(hardwareMap)) {
             telemetry.setDisplayFormat(Telemetry.DisplayFormat.HTML);
-            boolean inheritedTurret = false;
-            boolean turretResetDetected = false;
-            if (turret != null) {
-                if (turret.calibrated() && turret.isAbsoluteCapable()) {
-                    turret.teachingMode(true);
-                    turret.homeAtRight();
-                    inheritedTurret = turret.isHomed();
-                } else if (turret.calibrated() && RobotStateStorage.hasTurretHome()) {
-                    if (turret.isInheritedHomePlausible(RobotStateStorage.turretHomePhaseRad,
-                            RobotStateStorage.hasTurretLastSample(), RobotStateStorage.turretLastPhaseRad)) {
-                        inheritedTurret = true;
-                        turret.teachingMode(false);
-                        turret.homeAtRight(RobotStateStorage.turretHomePhaseRad,
-                                RobotStateStorage.hasTurretLastSample(), RobotStateStorage.turretLastPhaseRad);
-                    } else {
-                        turretResetDetected = true;
-                        RobotStateStorage.clearTurretHome();
-                        turret.teachingMode(true);
-                    }
-                } else {
-                    turret.teachingMode(true);
-                }
+            double initPhi = RobotStateStorage.hasTurretPhi() ? RobotStateStorage.turretLastPhiRad : 0.0;
+            if (turret != null && turret.calibrated()) {
+                turret.engageAt(initPhi);
+            } else if (turret != null) {
+                turret.teachingMode(true);
             }
-            lights.show(turretResetDetected ? RearStatusLed.State.FAULT : RearStatusLed.State.INIT);
+            lights.show(RearStatusLed.State.INIT);
 
             boolean poseInitialized = false;
-            boolean lastInitB = gamepad1.b || gamepad2.b;
-            double lastInitTime = Maths.time();
+            double initRelaxDeadline = Maths.time() + 0.65;
+            boolean initServosRelaxed = false;
             while (opModeInInit()) {
                 double now = loop.beginFrame();
-                double initDt = Maths.clip(now - lastInitTime, 0.005, 0.25);
-                lastInitTime = now;
-                boolean initB = gamepad1.b || gamepad2.b;
-                if (initB && !lastInitB && (inheritedTurret || turretResetDetected)) {
-                    RobotStateStorage.clearTurretHome();
-                    inheritedTurret = false;
-                    turretResetDetected = false;
-                    if (turret != null) turret.teachingMode(true);
-                    lights.show(RearStatusLed.State.INIT);
-                }
-                lastInitB = initB;
                 battery.update(now);
                 poseInitialized = syncTeleOpPose(pose, poseInitialized);
-                if (inheritedTurret && turret != null && turret.isHomed()) {
-                    turret.sample(initDt);
-                    if (turret.outOfTravel()) {
-                        RobotStateStorage.clearTurretHome();
-                        inheritedTurret = false;
-                        turretResetDetected = true;
-                        turret.teachingMode(true);
-                        lights.show(RearStatusLed.State.FAULT);
-                    }
+                if (!initServosRelaxed && now >= initRelaxDeadline) {
+                    if (turret != null) turret.teachingMode(true);
+                    if (taskServos != null) taskServos.relax();
+                    ControlLoop.disableAllServos(hardwareMap);
+                    initServosRelaxed = true;
                 }
                 showBattery(battery);
-                if (store.turretStale()) {
-                    telemetry.addLine("<font color='#ffcc33'>云台参数已过期（"
-                            + store.turretStaleSummary() + "），请重跑对应校准</font>");
-                }
-                if (turretResetDetected) {
-                    telemetry.addLine("<font color='#ff4444'>检测到云台融合零位超限！请轻摆云台到最右端后再按 START</font>");
-                } else if (RobotStateStorage.hasAutoPose() || inheritedTurret) {
-                    telemetry.addLine("<font color='#55ff99'>已继承云台零位（若已走自动同时继承位姿），直接 START；按 B 可放弃继承回最右重采零</font>");
+                if (RobotStateStorage.hasAutoPose()) {
+                    telemetry.addLine("<font color='#55ff99'>已继承自动阶段位姿与云台角度，直接 START</font>");
                 } else {
-                    telemetry.addLine("未检测到自动/上轮零位：把云台轻摆到最右、车放角落后 START");
+                    telemetry.addLine("未检测到自动位姿：把车放出发角后 START（420° 绝对舵机无需手摆零位）");
                 }
+                telemetry.addData("INIT 舵机状态", initServosRelaxed
+                        ? "已归初始位并全部 PWM 脱力"
+                        : "正在移至初始位（即将脱力）...");
                 if (RobotConfig.SHOT_LEFT_YAW_OFFSET_DEG != 0 || RobotConfig.SHOT_RIGHT_YAW_OFFSET_DEG != 0
                         || RobotConfig.SHOT_LEFT_RPM_OFFSET != 0 || RobotConfig.SHOT_RIGHT_RPM_OFFSET != 0) {
                     telemetry.addData("半场固定偏置", "左 %+.1f°/%+.0f RPM | 右 %+.1f°/%+.0f RPM",
                             RobotConfig.SHOT_LEFT_YAW_OFFSET_DEG, RobotConfig.SHOT_LEFT_RPM_OFFSET,
                             RobotConfig.SHOT_RIGHT_YAW_OFFSET_DEG, RobotConfig.SHOT_RIGHT_RPM_OFFSET);
                 }
-                telemetry.addLine("主/副手 Y：回角落重置坐标 | 副手 A：云台锁死回正前 | 副手 B：一键右端自动寻零");
+                telemetry.addLine("主/副手 Y：回角落重置坐标 | 副手 A：云台锁死回正前");
                 if (pose.positionValid) {
                     telemetry.addData("当前位姿 右 / 前 / 车头", "%.2f / %.2f 格 / %+.1f°",
                             -pose.left / RobotConfig.TILE_MM, pose.forward / RobotConfig.TILE_MM, Math.toDegrees(pose.heading));
                 }
                 telemetry.addData("Pinpoint", pose.status);
                 if (taskServos != null) telemetry.addData("FR / FL", taskServos.status());
+                if (intake != null && !intake.hasRoller()) telemetry.addData("供弹滚筒 m-6", "未配置");
                 if (!lights.configured()) telemetry.addData("尾灯", "未配置 LED");
-                if (turret == null || !turret.calibrated()) telemetry.addData("云台", "先运行 01 舵机校准");
-                else {
-                    telemetry.addData("云台接续", inheritedTurret && turret.isHomed()
-                            ? String.format("已继承零位（当前 %+.1f° / 传感 %d/4）", Math.toDegrees(turret.boreRelative()), turret.activeSensorCount())
-                            : String.format("待采右端（INIT 相对 %+.1f° / 跨度 %.1f°）",
-                            Math.toDegrees(turret.initRelativeAngle()), Math.toDegrees(turret.span())));
-                    showTurretCalibration(turret);
+                if (turret == null || !turret.calibrated()) {
+                    telemetry.addData("云台", "先运行 01 云台舵机零点校准");
+                } else {
+                    telemetry.addData("云台", "420° 绝对舵机就绪（跨度 %.1f° | 接续 φ=%.1f°）",
+                            Math.toDegrees(turret.span()),
+                            Math.toDegrees(RobotStateStorage.hasTurretPhi() ? RobotStateStorage.turretLastPhiRad : 0.0));
                 }
                 telemetry.addData("飞轮", shooter != null && shooter.rpmCalibrated()
                         ? "START 后跟随 06/模型转速，缺数据时使用默认转速"
                         : "先运行 04，自测 RPM 比例和转速曲线");
                 telemetry.addData("射击数据", shotMap.description());
-                if (shooter != null) telemetry.addData("飞轮转向 m-7 / m-8", "%s / %s",
-                        shooter.leftDirection(), shooter.encoderDirection());
+                if (shooter != null) {
+                    telemetry.addData("飞轮转向 m-7 / m-8", "%s / %s",
+                            shooter.leftDirection(), shooter.encoderDirection());
+                    telemetry.addData("飞轮编码器映射", shooter.encoderMappingSummary());
+                }
                 if (shooter != null && shooter.rpmCalibrated()) {
                     showFlywheelPid(shooter);
                     if (!shooter.voltageModelCalibrated()) {
@@ -168,23 +136,11 @@ public final class BioBuzzTeleOp extends LinearOpMode {
             startedTeleOp = true;
             loop.beginFrame();
             if (taskServos != null) taskServos.moveToHome();
-            if (turret != null) {
-                turret.teachingMode(false);
-                if (turret.calibrated()) {
-                    boolean canInherit = inheritedTurret && RobotStateStorage.hasTurretHome()
-                            && turret.isInheritedHomePlausible(RobotStateStorage.turretHomePhaseRad,
-                            RobotStateStorage.hasTurretLastSample(), RobotStateStorage.turretLastPhaseRad);
-                    if (canInherit) {
-                        turret.homeAtRight(RobotStateStorage.turretHomePhaseRad,
-                                RobotStateStorage.hasTurretLastSample(), RobotStateStorage.turretLastPhaseRad);
-                    } else {
-                        turret.homeAtRight();
-                    }
-                    if (turret.isHomed()) {
-                        RobotStateStorage.recordTurretHome(turret.homePhaseRad());
-                        RobotStateStorage.recordTurretSample(turret.lastPhaseRad(), turret.angle);
-                    }
-                }
+            if (shooter != null) shooter.feed(false);
+            if (turret != null && turret.calibrated()) {
+                double startPhi = RobotStateStorage.hasTurretPhi() ? RobotStateStorage.turretLastPhiRad : 0.0;
+                turret.engageAt(startPhi);
+                RobotStateStorage.recordTurretPhi(turret.angle);
             }
             if (!RobotStateStorage.hasAutoPose() && pose.canAnchorPosition()) {
                 pose.anchorManualCorner();
@@ -229,9 +185,8 @@ public final class BioBuzzTeleOp extends LinearOpMode {
             double nextPoseLog = previous, nextDisplay = previous, nextDashboard = previous;
             double lastFireRumble = previous;
             double loopHz = 0;
+            Drive.CommandRamp driveRamp = new Drive.CommandRamp();
             FtcDashboard dashboard = FtcDashboard.getInstance();
-            double rightLimitSince = Double.NaN;
-            boolean rightLimitWarning = false;
 
             while (opModeIsActive()) {
                 double loopStart = loop.beginFrame();
@@ -257,7 +212,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                     if (isStopRequested()) break;
                     if (reanchored) {
                         driverYawZero = 0;
-                        if (turret != null && !turretLockedZero && !turretUnlocked && !turret.softHoming()) {
+                        if (turret != null && !turretLockedZero && !turretUnlocked) {
                             turret.stop();
                         }
                         gamepad1.rumble(150);
@@ -270,7 +225,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 // Driver X: toggle auto-aim vs ground-hold
                 if (gamepad1.x && !lastG1X) {
                     useGoals = !useGoals;
-                    if (turret != null && !turretLockedZero && !turret.softHoming()) turret.stop();
+                    if (turret != null && !turretLockedZero && !turretUnlocked) turret.stop();
                 }
                 lastG1X = gamepad1.x;
 
@@ -287,12 +242,6 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 if (rawDt > 0) loopHz += 0.1 * (1.0 / rawDt - loopHz);
                 double dt = Maths.clip(rawDt, 0.001, 0.25);
                 previous = timestamp;
-                if (turret != null) {
-                    turret.sample(dt);
-                    if (turret.encoderReady() && !turret.outOfTravel() && !turret.softHoming()) {
-                        RobotStateStorage.recordTurretSample(turret.lastPhaseRad(), turret.angle);
-                    }
-                }
 
                 boolean reverseRequested = gamepad1.right_bumper;
                 boolean triggerHeld = triggerPressed && !reverseRequested;
@@ -301,24 +250,9 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 if (rpmLockPressed && !lastRpmLock) rpmLockEnabled = !rpmLockEnabled;
                 lastRpmLock = rpmLockPressed;
 
-                // Deputy B: one-button soft right-stop homing (press again to cancel)
-                boolean g2B = gamepad2.b;
-                if (g2B && !lastG2B && turret != null) {
-                    if (turret.softHoming()) {
-                        turret.cancelSoftHome();
-                        gamepad2.rumble(60);
-                    } else if (turret.calibrated()) {
-                        turretUnlocked = false;
-                        turretLockedZero = false;
-                        if (turret.startSoftHome()) gamepad2.rumble(80);
-                    }
-                }
-                lastG2B = g2B;
-
-                // Deputy A: lock turret at forward zero (boreRelative = 0°)
+                // Deputy A: lock turret at forward zero (boreRelative = 0 deg)
                 boolean g2A = gamepad2.a;
                 if (g2A && !lastG2A) {
-                    if (turret != null) turret.cancelSoftHome();
                     turretLockedZero = !turretLockedZero;
                     if (turretLockedZero) {
                         turretUnlocked = false;
@@ -333,10 +267,13 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 // Emergency turret decouple: G1 Back+R3 or G2 R3
                 boolean turretUnlockPressed = (gamepad1.back && gamepad1.right_stick_button) || gamepad2.right_stick_button;
                 if (turretUnlockPressed && !lastTurretUnlock) {
-                    if (turret != null) turret.cancelSoftHome();
                     turretUnlocked = !turretUnlocked;
-                    if (turretUnlocked) turretLockedZero = false;
-                    if (turret != null) turret.stop();
+                    if (turretUnlocked) {
+                        turretLockedZero = false;
+                        if (turret != null) turret.teachingMode(true);
+                    } else if (turret != null) {
+                        turret.teachingMode(false);
+                    }
                 }
                 lastTurretUnlock = turretUnlockPressed;
 
@@ -386,13 +323,22 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 lastG1TrimReset = g1TrimReset;
                 lastG2X = g2X;
 
+                if (RobotConfig.DRIVE_TELEOP_RAMP_ENABLED && RobotConfig.DRIVE_TELEOP_RAMP_SECONDS > 1e-3) {
+                    driveRamp.update(f, l, rawTurn, dt, RobotConfig.DRIVE_TELEOP_RAMP_SECONDS);
+                } else {
+                    driveRamp.setImmediate(f, l, rawTurn);
+                }
+                double cmdF = driveRamp.forward;
+                double cmdL = driveRamp.left;
+                double cmdTurn = driveRamp.turn;
+
                 double driveLimit = (RobotConfig.ENABLE_DRIVE_LOW_VOLT_CAP && battery.low())
                         ? BatteryVoltage.LOW_DRIVE_LIMIT : 1.0;
-                double turn = turnLinearity.mapDuty(rawTurn, f, l, battery, driveLimit);
+                double turn = turnLinearity.mapDuty(cmdTurn, cmdF, cmdL, battery, driveLimit);
                 double effective = 0;
                 if (drive != null) {
-                    effective = field ? drive.field(f, l, turn, pose.heading - driverYawZero, driveLimit)
-                            : drive.robot(f, l, turn, driveLimit);
+                    effective = field ? drive.field(cmdF, cmdL, turn, pose.heading - driverYawZero, driveLimit)
+                            : drive.robot(cmdF, cmdL, turn, driveLimit);
                 }
 
                 boolean noFireZone = CornerAim.noFireZone(pose);
@@ -411,17 +357,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 }
                 targetRpm = firingRpm;
 
-                if (turret != null && turret.softHoming()) {
-                    Turret.SoftHomeResult homeResult = turret.updateSoftHome(dt);
-                    if (homeResult == Turret.SoftHomeResult.SUCCEEDED) {
-                        RobotStateStorage.recordTurretHome(turret.homePhaseRad());
-                        RobotStateStorage.recordTurretSample(turret.lastPhaseRad(), turret.angle);
-                        gamepad2.rumble(150);
-                        gamepad1.rumble(100);
-                    } else if (homeResult == Turret.SoftHomeResult.FAILED) {
-                        gamepad2.rumble(0.5, 0.5, 250);
-                    }
-                } else if (turret != null && !turretUnlocked) {
+                if (turret != null && !turretUnlocked) {
                     if (turretLockedZero) {
                         turret.lockAtForward(dt);
                     } else if (automatic && sample != null) {
@@ -432,28 +368,12 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                     } else {
                         turret.aim(pose, 0, 0, 0, yawTrim, effective, dt);
                     }
+                    if (turret.ready()) RobotStateStorage.recordTurretPhi(turret.angle);
                 } else if (turret != null && !turret.motorResponding()) {
                     turret.stop();
                 }
 
-                boolean homingTurret = turret != null && turret.softHoming();
-                boolean nearStalledRight = turret != null && !turretUnlocked && !homingTurret && turret.encoderReady()
-                        && turret.angle > RobotConfig.TURRET_MARGIN && turret.angle < Math.toRadians(9)
-                        && turret.target <= RobotConfig.TURRET_MARGIN + Math.toRadians(0.5)
-                        && Math.abs(turret.speed) < 0.10 && turret.output() < -0.04;
-                if (nearStalledRight) {
-                    if (!Double.isFinite(rightLimitSince)) rightLimitSince = timestamp;
-                    if (!rightLimitWarning && timestamp - rightLimitSince >= 0.40) {
-                        rightLimitWarning = true;
-                        RobotLog.ww("BioBuzzTurret", "Right limit stall: measured angle %.2f degrees",
-                                Math.toDegrees(turret.angle));
-                    }
-                } else {
-                    rightLimitSince = Double.NaN;
-                    rightLimitWarning = false;
-                }
-
-                boolean releaseShot = shot.update(triggerPressed && !homingTurret, reverseRequested, noFireZone,
+                boolean releaseShot = shot.update(triggerPressed, reverseRequested, noFireZone,
                         !turretUnlocked && field && positionForAim, turretLockedZero, targetRpm, rpmLockEnabled);
 
                 boolean firing = shooter != null && shooter.feed(releaseShot);
@@ -463,7 +383,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                     blockerOpen = firing;
                 }
 
-                boolean aimedReady = turret != null && !turretUnlocked && !turretLockedZero && !homingTurret
+                boolean aimedReady = turret != null && !turretUnlocked && !turretLockedZero
                         && turret.aimReady() && automatic && (sample != null || fallbackAim != null);
                 if (aimedReady && !wasAimedReady && !triggerHeld) {
                     gamepad1.rumble(0.8, 0.8, 120);
@@ -489,11 +409,6 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 if (timestamp >= nextDisplay) {
                     nextDisplay = timestamp + DISPLAY_PERIOD;
                     showBattery(battery);
-                    if (turret != null && turret.outOfTravel()) {
-                        telemetry.addLine("<font color='#ff9933'>云台角度超限，按副手 B 键一键回右端重寻零</font>");
-                    } else if (rightLimitWarning) {
-                        telemetry.addLine("云台右端停滞，请核对零位");
-                    }
                     telemetry.addData("发射模式", rpmLockEnabled ? "锁飞轮转速" : "高速直射");
                     telemetry.addData("微调", "云台 %+.1f° | 转速 %+.0f RPM", Math.toDegrees(yawTrim), rpmTrim);
                     if (taskServos != null) telemetry.addData("FR / FL", taskServos.status());
@@ -552,38 +467,32 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                         telemetry.addLine("定位需要对齐，回角落按 Y");
                     }
                     if (turret != null) {
-                        String tStatus = turret.softHoming() ? "正在回右端自动寻零（再按 B 取消）"
-                                : turretUnlocked ? "云台解耦"
+                        String tStatus = turretUnlocked ? "云台脱力解耦"
                                 : turretLockedZero ? (turret.atForwardZero() ? "已锁死正前零位" : "正在回正前零位")
-                                : !turret.calibrated() ? "先运行 02 自测"
-                                : !turret.isHomed() ? "零位未校准，按副手 B 自动寻零或重 INIT"
-                                : !turret.encoderReady() || !turret.motorResponding() ? "读数或电机恢复中"
-                                : turret.outOfTravel() ? "角度越界，按副手 B 回右端自动寻零"
+                                : !turret.calibrated() ? "先运行 01 零点校准"
+                                : !turret.ready() ? "舵机通信恢复中"
                                 : !field ? "等待 Pinpoint 航向"
-                                : turret.rewindPredicted() ? "预测回转，等待跨接缝"
-                                : turret.rewinding() ? "PID 回转"
+                                : turret.isRamping() ? "0.2s 位置斜坡过渡"
                                 : !turret.targetReachable() ? "目标超出行程"
                                 : String.format("发射朝向 %+.1f°", Math.toDegrees(Maths.wrap(pose.heading + turret.boreRelative())));
                         telemetry.addData("云台", tStatus);
                         if (gamepad1.back) {
-                            showTurretCalibration(turret);
-                            telemetry.addData("云台目标 / 行程角 / 速度 / 功率", "%.1f° / %.1f° / %+.0f°/s / %+.2f",
+                            telemetry.addData("云台目标 / 机械角 / 朝向 / 指令 u", "%.1f° / %.1f° / %+.1f° / %+.4f",
                                     Math.toDegrees(turret.target), Math.toDegrees(turret.angle),
-                                    Math.toDegrees(turret.speed), turret.output());
+                                    Math.toDegrees(turret.boreRelative()), turret.lastLogicalU());
                         }
-                        if (field && turret.calibrated() && turret.encoderReady()) {
+                        if (field && turret.calibrated() && turret.ready()) {
                             telemetry.addData("云台误差 / 入闸阈值", "%+.1f° / %.1f°",
                                     Math.toDegrees(turret.worldError), Math.toDegrees(turret.shotAimTolerance()));
                         }
                     }
-                    telemetry.addLine("主手：LB 吸 | RT 射 | RB 退 | A 无头归零 | X 锁向 | Y 重置 | 方向左右 ±100RPM | R3 锁速");
-                    telemetry.addLine("副手：上下 ±25RPM | 左右 ±0.5° | LB/RB ±5° | Y 重置坐标 | A 锁正前 | B 一键寻零 | X 清微调 | R3 解耦");
+                    telemetry.addLine("主手：LB 吸 (松开m-6反转防卡) | RT 射 | RB 退 | A 无头归零 | X 锁向 | Y 重置 | 左右 ±100RPM | R3 锁速");
+                    telemetry.addLine("副手：上下 ±25RPM | 左右 ±0.5° | LB/RB ±5° | Y 重置坐标 | A 锁正前 | X 清微调 | R3 解耦");
                     telemetry.update();
                 }
 
                 if (!isStopRequested()) {
-                    boolean turretFault = !turretUnlocked && (turret == null || !turret.calibrated()
-                            || (!turret.softHoming() && !turret.encoderReady()) || !turret.motorResponding());
+                    boolean turretFault = !turretUnlocked && (turret == null || !turret.calibrated() || !turret.ready());
                     boolean mechanismFault = drive == null || intake == null || shooter == null || turretFault
                             || shooter.faulted() || !shooter.rpmCalibrated() || !shooter.hasBlocker();
                     lights.update(rearState(mechanismFault || !field || !positionForAim, reverseRequested,
@@ -594,8 +503,10 @@ public final class BioBuzzTeleOp extends LinearOpMode {
             if (startedTeleOp) RobotStateStorage.clearAutoPose();
             if (shooter != null) shooter.stop();
             if (intake != null) intake.stop();
+            if (taskServos != null) taskServos.stop();
             if (drive != null) drive.stop();
-            if (turret != null) ControlLoop.safeStop("云台", () -> turret.teachingMode(false));
+            if (turret != null) ControlLoop.safeStop("云台", () -> turret.teachingMode(true));
+            ControlLoop.disableAllServos(hardwareMap);
             ControlLoop.safeStop("尾灯", lights::stop);
         }
     }
@@ -641,15 +552,12 @@ public final class BioBuzzTeleOp extends LinearOpMode {
             packet.put("heading_deg", Math.toDegrees(pose.heading));
         }
         if (turret != null) {
-            packet.put("turret_angle_deg", Math.toDegrees(turret.angle));
+            packet.put("turret_phi_deg", Math.toDegrees(turret.angle));
+            packet.put("turret_bore_deg", Math.toDegrees(turret.boreRelative()));
             packet.put("turret_target_deg", Math.toDegrees(turret.target));
             packet.put("turret_ramped_target_deg", Math.toDegrees(turret.rampedTarget()));
             packet.put("turret_ramping", turret.isRamping() ? 1 : 0);
-            packet.put("turret_active_sensors", turret.activeSensorCount());
-            packet.put("turret_rate_deg_s", Math.toDegrees(turret.speed));
-            packet.put("turret_cmd", turret.output());
-            packet.put("turret_duty", turret.actualDuty());
-            packet.put("turret_brake_cmd", turret.brakeDuty());
+            packet.put("turret_logical_u", turret.lastLogicalU());
         }
         if (wheel != null && wheel.rpmCalibrated()) {
             packet.put("flywheel_rpm", wheel.rpm());
@@ -664,28 +572,13 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                                 double yawTrim) {
         RobotLog.ii("BioBuzzPose",
                 "RT=%b SB=%b idle=%b status=%s rawYaw=%+.2f gyro=%+.2f controlYaw=%+.2f "
-                        + "pods=%d/%d xy=%.1f/%.1f turret=%+.2f target=%+.2f sensors=%d/4 turretValid=%b yawTrim=%+.1f",
+                        + "pods=%d/%d xy=%.1f/%.1f turretPhi=%+.2f target=%+.2f turretReady=%b yawTrim=%+.1f",
                 rt, firing, idle, pose.status, Math.toDegrees(pose.observedYaw()),
                 Math.toDegrees(pose.observedYawRate()), Math.toDegrees(pose.heading), pose.encoderX(), pose.encoderY(),
                 pose.forward, pose.left, turret == null ? Double.NaN : Math.toDegrees(turret.angle),
                 turret == null ? Double.NaN : Math.toDegrees(turret.target),
-                turret == null ? 0 : turret.activeSensorCount(),
-                turret != null && turret.encoderReady(),
+                turret != null && turret.ready(),
                 Math.toDegrees(yawTrim));
-    }
-
-    private void showTurretCalibration(Turret turret) {
-        double[] gains = turret.pidGains();
-        double[] coupling = turret.coupling();
-        String pidSource = turret.usesSavedPid() ? "02 / 05 实测" : turret.plantIdentified() ? "02 基线" : "默认";
-        telemetry.addData("云台 PID P / I / D", "%s  %.3f / %.3f / %.3f", pidSource, gains[0], gains[1], gains[2]);
-        telemetry.addData("云台刹车模型 / 摩擦", "%s / %s", turret.plantIdentified() ? "已加载 02" : "默认",
-                turret.hasFrictionMap() ? "已加载分段表" : "方向基线");
-        telemetry.addData("云台耦合 左 / 右", "%s / %s", couplingStatus(coupling, 0), couplingStatus(coupling, 2));
-    }
-
-    private static String couplingStatus(double[] values, int side) {
-        return values[side] > 0 ? String.format("%.3f, %.3f", values[side], values[side + 1]) : "模型基线";
     }
 
     private static RearStatusLed.State rearState(boolean fault, boolean reverse, boolean noFire,

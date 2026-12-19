@@ -25,6 +25,9 @@ public final class Flywheel {
     private final String pidSource;
     private final boolean savedPid;
     private final boolean voltageModelCalibrated;
+    private final int m7EncoderPort, m8EncoderPort;
+    private final boolean motorsCoupled;
+    private final boolean encoderMappingSaved;
     private double[] gains;
     private Maths.Pid pid;
     private double[] model;
@@ -47,6 +50,13 @@ public final class Flywheel {
         boolean valid = directions != null && Math.abs(directions[0]) == 1 && Math.abs(directions[1]) == 1;
         configure(m7, valid ? direction(directions[0]) : RobotConfig.FLYWHEEL_LEFT_DIRECTION);
         configure(m8, valid ? direction(directions[1]) : RobotConfig.FLYWHEEL_ENCODER_DIRECTION);
+        double[] enc = store.readExact(CalibrationStore.FLYWHEEL_ENCODERS, 3);
+        boolean validEnc = enc != null && (enc[0] == 7 || enc[0] == 8) && (enc[1] == 7 || enc[1] == 8)
+                && (enc[2] == 0 || enc[2] == 1);
+        encoderMappingSaved = validEnc;
+        m7EncoderPort = validEnc ? (int) enc[0] : 7;
+        m8EncoderPort = validEnc ? (int) enc[1] : 8;
+        motorsCoupled = validEnc && enc[2] == 1;
         blocker = map.tryGet(Servo.class, RobotConfig.BLOCKER_SERVO);
         feed(false);
         double[] curve = store.readExact(CalibrationStore.FLYWHEEL_VOLTAGE_MODEL, 4);
@@ -66,7 +76,7 @@ public final class Flywheel {
         double[] legacyPid = validPid(voltagePid) ? null : store.readExact(CalibrationStore.FLYWHEEL_PID, 3);
         if (validPid(voltagePid)) {
             savedPid = true;
-            pidSource = "04 实测 12V PID";
+            pidSource = "04 模型寻优 12V PID";
             setPidGains(voltagePid);
         } else if (validPid(legacyPid)) {
             savedPid = true;
@@ -95,10 +105,47 @@ public final class Flywheel {
         motor.setDirection(direction);
     }
 
-    public int ticks() { return m8.getCurrentPosition(); }
-    public int leftTicks() { return m7.getCurrentPosition(); }
+    private DcMotorEx encoderPort(int port) { return port == 7 ? m7 : m8; }
+
+    public int ticks() { return encoderPort(m8EncoderPort).getCurrentPosition(); }
+    public int leftTicks() { return encoderPort(m7EncoderPort).getCurrentPosition(); }
+    public int m7EncoderPort() { return m7EncoderPort; }
+    public int m8EncoderPort() { return m8EncoderPort; }
+    public boolean motorsCoupled() { return motorsCoupled; }
+    public boolean encodersSwapped() { return !motorsCoupled && m7EncoderPort == 8 && m8EncoderPort == 7; }
     public Direction leftDirection() { return m7.getDirection(); }
     public Direction encoderDirection() { return m8.getDirection(); }
+
+    public String encoderMappingSummary() {
+        if (!encoderMappingSaved) return "默认 (m-7→口7 / m-8→口8，建议重跑 04 识别)";
+        if (motorsCoupled) {
+            return m7EncoderPort == m8EncoderPort
+                    ? "同轴联动 (单编码器口" + m8EncoderPort + ")"
+                    : "同轴联动 (口" + m7EncoderPort + "/口" + m8EncoderPort + ")";
+        }
+        return encodersSwapped()
+                ? "双轮交叉反插已自动纠正 (m-7→口8 / m-8→口7)"
+                : "双轮直连 (m-7→口7 / m-8→口8)";
+    }
+
+    /** Resets both flywheel motors to raw FORWARD FLOAT for automatic encoder & polarity identification. */
+    public void prepareRawDirectionTest() {
+        stop();
+        configure(m7, Direction.FORWARD);
+        configure(m8, Direction.FORWARD);
+    }
+
+    /** Drives only m-7 or m-8 in raw FORWARD mode during 04 encoder identification without arming stall watchdog. */
+    public void pulseRawMotor(boolean isM7, double power) {
+        double p = Maths.clip(power, -0.6, 0.6);
+        m7.setPower(isM7 ? p : 0.0);
+        m8.setPower(isM7 ? 0.0 : p);
+    }
+
+    public int rawPort7Ticks() { return m7.getCurrentPosition(); }
+    public int rawPort8Ticks() { return m8.getCurrentPosition(); }
+    public double rawPort7Velocity() { return m7.getVelocity(); }
+    public double rawPort8Velocity() { return m8.getVelocity(); }
     public boolean rpmCalibrated() { return model != null && ticksPerRev > 0; }
     public boolean voltageModelCalibrated() { return voltageModelCalibrated; }
     public boolean usesSavedPid() { return savedPid; }
@@ -183,8 +230,22 @@ public final class Flywheel {
         if (elapsed < 0.001) return;
         lastSampleTime = now;
         try {
-            double reading = Math.abs(m8.getVelocity());
-            if (!Double.isFinite(reading)) throw new IllegalStateException("m-8 velocity is invalid");
+            double vPrimary = Math.abs(encoderPort(m8EncoderPort).getVelocity());
+            if (!Double.isFinite(vPrimary)) {
+                throw new IllegalStateException("m-" + m8EncoderPort + " encoder velocity is invalid");
+            }
+            double reading = vPrimary;
+            if (m7EncoderPort != m8EncoderPort) {
+                double vSecondary = Math.abs(encoderPort(m7EncoderPort).getVelocity());
+                if (Double.isFinite(vSecondary)) {
+                    if (vPrimary > 2 && vSecondary > 2
+                            && Math.abs(vPrimary - vSecondary) <= 0.15 * Math.max(vPrimary, vSecondary)) {
+                        reading = 0.5 * (vPrimary + vSecondary);
+                    } else if (vPrimary <= 2 && vSecondary > 20) {
+                        reading = vSecondary;
+                    }
+                }
+            }
             if (reading > 2) lastMotion = now;
             double prior = speed;
             speed += elapsed / (0.012 + elapsed) * (reading - speed);
@@ -259,6 +320,11 @@ public final class Flywheel {
     public void powerVolts(double volts, double dt) {
         double limited = Math.min(volts, deliveredVolts() + 12 * RobotConfig.FLYWHEEL_RAMP * dt);
         writeVolts(limited);
+    }
+
+    /** Direct un-ramped voltage output for open-loop SysId step excitations. */
+    public void directVolts(double volts) {
+        writeVolts(volts);
     }
 
     private void writeVolts(double volts) {

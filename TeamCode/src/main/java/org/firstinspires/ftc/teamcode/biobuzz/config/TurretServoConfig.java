@@ -7,83 +7,22 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Shared JSON calibration & optimal controller schema for the 4xCR Servo Parallel Turret.
- * Read/written by Java calibration OpModes (01, 02, 05) and Python offline SysId/optimizer.
+ * Shared JSON calibration schema for the 4x BYNX ULTRA positional servo turret (ST1..ST4).
+ * Mechanical geometry: 180 deg servo stroke x 1:2.7 speed-up = 486 deg full travel, active 420 deg.
+ * Center 0.50 corresponds to straight FORWARD (phi = 0, 正前); CCW/left is positive.
  */
 public final class TurretServoConfig {
     public static final int COUNT = 4;
-
-    public static final class SensorCalib {
-        public String name;
-        public double vMin = 0.08;
-        public double vMax = 3.22;
-        public double activeSpanRad = Math.toRadians(RobotConfig.TURRET_ANALOG_ACTIVE_SPAN_DEG);
-        public double deadzoneLowFrac = 0.03;
-        public double deadzoneHighFrac = 0.97;
-        public int polarity = 1;
-        public double phaseOffsetRad = 0.0;
-        public double noiseStdRad = 0.008;
-        public boolean enabled = true;
-
-        public SensorCalib(String name) {
-            this.name = name;
-        }
-
-        public SensorCalib copy() {
-            SensorCalib c = new SensorCalib(name);
-            c.vMin = vMin;
-            c.vMax = vMax;
-            c.activeSpanRad = activeSpanRad;
-            c.deadzoneLowFrac = deadzoneLowFrac;
-            c.deadzoneHighFrac = deadzoneHighFrac;
-            c.polarity = polarity;
-            c.phaseOffsetRad = phaseOffsetRad;
-            c.noiseStdRad = noiseStdRad;
-            c.enabled = enabled;
-            return c;
-        }
-
-        public JSONObject toJson() throws JSONException {
-            return new JSONObject()
-                    .put("name", name)
-                    .put("vMin", vMin)
-                    .put("vMax", vMax)
-                    .put("activeSpanRad", activeSpanRad)
-                    .put("deadzoneLowFrac", deadzoneLowFrac)
-                    .put("deadzoneHighFrac", deadzoneHighFrac)
-                    .put("polarity", polarity)
-                    .put("phaseOffsetRad", phaseOffsetRad)
-                    .put("noiseStdRad", noiseStdRad)
-                    .put("enabled", enabled);
-        }
-
-        public static SensorCalib fromJson(JSONObject o, String fallbackName) {
-            SensorCalib c = new SensorCalib(o.optString("name", fallbackName));
-            c.vMin = finiteOr(o.optDouble("vMin"), c.vMin);
-            c.vMax = finiteOr(o.optDouble("vMax"), c.vMax);
-            if (c.vMax <= c.vMin + 0.1) {
-                c.vMin = 0.08;
-                c.vMax = 3.22;
-            }
-            c.activeSpanRad = Maths.clip(finiteOr(o.optDouble("activeSpanRad"), c.activeSpanRad), Math.PI, Maths.TURN);
-            c.deadzoneLowFrac = Maths.clip(finiteOr(o.optDouble("deadzoneLowFrac"), c.deadzoneLowFrac), 0.0, 0.20);
-            c.deadzoneHighFrac = Maths.clip(finiteOr(o.optDouble("deadzoneHighFrac"), c.deadzoneHighFrac), 0.80, 1.0);
-            c.polarity = o.optInt("polarity", 1) >= 0 ? 1 : -1;
-            c.phaseOffsetRad = Maths.wrap(finiteOr(o.optDouble("phaseOffsetRad"), 0.0));
-            c.noiseStdRad = Maths.clip(finiteOr(o.optDouble("noiseStdRad"), c.noiseStdRad), 0.001, 0.25);
-            c.enabled = o.optBoolean("enabled", true);
-            return c;
-        }
-    }
+    public static final int VERSION = 3;
+    public static final String KIND = "biobuzz-turret-positional-v3";
 
     public static final class ServoCalib {
         public String name;
-        public int polarity = 1;
-        public double neutralPos = 0.50;
-        public double deadbandPos = 0.025;
-        public double deadbandNeg = 0.025;
-        public double gainScale = 1.0;
-        public double backlashRad = 0.015;
+        public double centerPos = 0.50;
+        public double leftTouchPos = 0.50;
+        public double rightTouchPos = 0.50;
+        public double backlashPos = 0.0;
+        public int polarity = 1; // +1 if increasing PWM moves turret CCW/left, -1 if CW/right
         public boolean enabled = true;
 
         public ServoCalib(String name) {
@@ -92,12 +31,11 @@ public final class TurretServoConfig {
 
         public ServoCalib copy() {
             ServoCalib c = new ServoCalib(name);
+            c.centerPos = centerPos;
+            c.leftTouchPos = leftTouchPos;
+            c.rightTouchPos = rightTouchPos;
+            c.backlashPos = backlashPos;
             c.polarity = polarity;
-            c.neutralPos = neutralPos;
-            c.deadbandPos = deadbandPos;
-            c.deadbandNeg = deadbandNeg;
-            c.gainScale = gainScale;
-            c.backlashRad = backlashRad;
             c.enabled = enabled;
             return c;
         }
@@ -105,169 +43,42 @@ public final class TurretServoConfig {
         public JSONObject toJson() throws JSONException {
             return new JSONObject()
                     .put("name", name)
+                    .put("centerPos", centerPos)
+                    .put("leftTouchPos", leftTouchPos)
+                    .put("rightTouchPos", rightTouchPos)
+                    .put("backlashPos", backlashPos)
                     .put("polarity", polarity)
-                    .put("neutralPos", neutralPos)
-                    .put("deadbandPos", deadbandPos)
-                    .put("deadbandNeg", deadbandNeg)
-                    .put("gainScale", gainScale)
-                    .put("backlashRad", backlashRad)
                     .put("enabled", enabled);
         }
 
         public static ServoCalib fromJson(JSONObject o, String fallbackName) {
             ServoCalib c = new ServoCalib(o.optString("name", fallbackName));
+            c.centerPos = Maths.clip(finiteOr(o.optDouble("centerPos"), 0.50), 0.05, 0.95);
+            c.leftTouchPos = Maths.clip(finiteOr(o.optDouble("leftTouchPos"), c.centerPos), 0.0, 1.0);
+            c.rightTouchPos = Maths.clip(finiteOr(o.optDouble("rightTouchPos"), c.centerPos), 0.0, 1.0);
+            c.backlashPos = Maths.clip(finiteOr(o.optDouble("backlashPos"), 0.0), 0.0, 0.25);
             c.polarity = o.optInt("polarity", 1) >= 0 ? 1 : -1;
-            c.neutralPos = Maths.clip(finiteOr(o.optDouble("neutralPos"), 0.50), 0.40, 0.60);
-            c.deadbandPos = Maths.clip(finiteOr(o.optDouble("deadbandPos"), 0.025), 0.0, 0.20);
-            c.deadbandNeg = Maths.clip(finiteOr(o.optDouble("deadbandNeg"), 0.025), 0.0, 0.20);
-            c.gainScale = Maths.clip(finiteOr(o.optDouble("gainScale"), 1.0), 0.50, 1.50);
-            c.backlashRad = Maths.clip(finiteOr(o.optDouble("backlashRad"), 0.015), 0.0, 0.35);
             c.enabled = o.optBoolean("enabled", true);
             return c;
         }
     }
 
-    public static final class PlantParams {
-        public double kSPos = 0.06;
-        public double kVPos = 0.14;
-        public double kAPos = 0.025;
-        public double kSNeg = 0.06;
-        public double kVNeg = 0.14;
-        public double kANeg = 0.025;
-        public double delaySec = 0.035;
-        public double baselineScale = 0.85;
-        public boolean identified = false;
-        public String source = "default";
-
-        public PlantParams copy() {
-            PlantParams p = new PlantParams();
-            p.kSPos = kSPos;
-            p.kVPos = kVPos;
-            p.kAPos = kAPos;
-            p.kSNeg = kSNeg;
-            p.kVNeg = kVNeg;
-            p.kANeg = kANeg;
-            p.delaySec = delaySec;
-            p.baselineScale = baselineScale;
-            p.identified = identified;
-            p.source = source;
-            return p;
-        }
-
-        public JSONObject toJson() throws JSONException {
-            return new JSONObject()
-                    .put("kSPos", kSPos)
-                    .put("kVPos", kVPos)
-                    .put("kAPos", kAPos)
-                    .put("kSNeg", kSNeg)
-                    .put("kVNeg", kVNeg)
-                    .put("kANeg", kANeg)
-                    .put("delaySec", delaySec)
-                    .put("baselineScale", baselineScale)
-                    .put("identified", identified)
-                    .put("source", source);
-        }
-
-        public static PlantParams fromJson(JSONObject o) {
-            PlantParams p = new PlantParams();
-            if (o == null) return p;
-            p.kSPos = Maths.clip(finiteOr(o.optDouble("kSPos"), p.kSPos), 0.0, 0.6);
-            p.kVPos = Maths.clip(finiteOr(o.optDouble("kVPos"), p.kVPos), 0.01, 2.0);
-            p.kAPos = Maths.clip(finiteOr(o.optDouble("kAPos"), p.kAPos), 0.001, 1.0);
-            p.kSNeg = Maths.clip(finiteOr(o.optDouble("kSNeg"), p.kSNeg), 0.0, 0.6);
-            p.kVNeg = Maths.clip(finiteOr(o.optDouble("kVNeg"), p.kVNeg), 0.01, 2.0);
-            p.kANeg = Maths.clip(finiteOr(o.optDouble("kANeg"), p.kANeg), 0.001, 1.0);
-            p.delaySec = Maths.clip(finiteOr(o.optDouble("delaySec"), p.delaySec), 0.0, 0.25);
-            p.baselineScale = Maths.clip(finiteOr(o.optDouble("baselineScale"), p.baselineScale), 0.3, 1.5);
-            p.identified = o.optBoolean("identified", false);
-            p.source = o.optString("source", "default");
-            return p;
-        }
-    }
-
-    public static final class ControllerParams {
-        public double kP = 0.85;
-        public double kI = 0.05;
-        public double kD = 0.04;
-        public double kFFS = 0.05;
-        public double kFFV = 0.14;
-        public double kFFA = 0.025;
-        public double steadyErrorRad = Math.toRadians(3.0);
-        public boolean calibrated = false;
-        public String source = "default";
-        public double[] dlqrGainK = new double[0];
-
-        public ControllerParams copy() {
-            ControllerParams c = new ControllerParams();
-            c.kP = kP;
-            c.kI = kI;
-            c.kD = kD;
-            c.kFFS = kFFS;
-            c.kFFV = kFFV;
-            c.kFFA = kFFA;
-            c.steadyErrorRad = steadyErrorRad;
-            c.calibrated = calibrated;
-            c.source = source;
-            c.dlqrGainK = dlqrGainK.clone();
-            return c;
-        }
-
-        public JSONObject toJson() throws JSONException {
-            JSONArray lqr = new JSONArray();
-            for (double v : dlqrGainK) lqr.put(v);
-            return new JSONObject()
-                    .put("kP", kP)
-                    .put("kI", kI)
-                    .put("kD", kD)
-                    .put("kFFS", kFFS)
-                    .put("kFFV", kFFV)
-                    .put("kFFA", kFFA)
-                    .put("steadyErrorRad", steadyErrorRad)
-                    .put("calibrated", calibrated)
-                    .put("source", source)
-                    .put("dlqrGainK", lqr);
-        }
-
-        public static ControllerParams fromJson(JSONObject o) {
-            ControllerParams c = new ControllerParams();
-            if (o == null) return c;
-            c.kP = Maths.clip(finiteOr(o.optDouble("kP"), c.kP), 0.0, 12.0);
-            c.kI = Maths.clip(finiteOr(o.optDouble("kI"), c.kI), 0.0, 6.0);
-            c.kD = Maths.clip(finiteOr(o.optDouble("kD"), c.kD), 0.0, 2.0);
-            c.kFFS = Maths.clip(finiteOr(o.optDouble("kFFS"), c.kFFS), 0.0, 0.6);
-            c.kFFV = Maths.clip(finiteOr(o.optDouble("kFFV"), c.kFFV), 0.0, 2.0);
-            c.kFFA = Maths.clip(finiteOr(o.optDouble("kFFA"), c.kFFA), 0.0, 1.0);
-            c.steadyErrorRad = Maths.clip(finiteOr(o.optDouble("steadyErrorRad"), c.steadyErrorRad), 0.0, Math.toRadians(15));
-            c.calibrated = o.optBoolean("calibrated", false);
-            c.source = o.optString("source", "default");
-            JSONArray lqr = o.optJSONArray("dlqrGainK");
-            if (lqr != null && lqr.length() > 0 && lqr.length() <= 32) {
-                double[] k = new double[lqr.length()];
-                boolean ok = true;
-                for (int i = 0; i < k.length; i++) {
-                    k[i] = lqr.optDouble(i);
-                    if (!Double.isFinite(k[i])) ok = false;
-                }
-                if (ok) c.dlqrGainK = k;
-            }
-            return c;
-        }
-    }
-
-    public int version = 1;
-    public boolean hardwareCalibrated = false;
-    public double spanRad = Math.toRadians(352.0);
-    public double forwardRad = Math.toRadians(176.0);
-    public double sensorGearRatio = RobotConfig.TURRET_SENSOR_GEAR_RATIO;
-    public double rightStopPhaseRad = 0.0;
-    public final SensorCalib[] sensors = new SensorCalib[COUNT];
+    public int version = VERSION;
+    public boolean calibrated = false;
+    public boolean step2Done = false;
+    public boolean step3Done = false;
+    public boolean step4Done = false;
     public final ServoCalib[] servos = new ServoCalib[COUNT];
-    public PlantParams plant = new PlantParams();
-    public ControllerParams controller = new ControllerParams();
+
+    // 5-point logical synchronized offset u relative to each servo's centerPos (phi = 0 is straight forward 正前).
+    public double uFront = 0.0;
+    public double uRearLeft = 180.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
+    public double uRearRight = -180.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
+    public double uLeftLimit = 210.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
+    public double uRightLimit = -210.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
 
     private TurretServoConfig() {
         for (int i = 0; i < COUNT; i++) {
-            sensors[i] = new SensorCalib(RobotConfig.TURRET_ANALOGS[i]);
             servos[i] = new ServoCalib(RobotConfig.TURRET_SERVOS[i]);
         }
     }
@@ -279,17 +90,18 @@ public final class TurretServoConfig {
     public TurretServoConfig copy() {
         TurretServoConfig c = new TurretServoConfig();
         c.version = version;
-        c.hardwareCalibrated = hardwareCalibrated;
-        c.spanRad = spanRad;
-        c.forwardRad = forwardRad;
-        c.sensorGearRatio = sensorGearRatio;
-        c.rightStopPhaseRad = rightStopPhaseRad;
+        c.calibrated = calibrated;
+        c.step2Done = step2Done;
+        c.step3Done = step3Done;
+        c.step4Done = step4Done;
+        c.uFront = uFront;
+        c.uRearLeft = uRearLeft;
+        c.uRearRight = uRearRight;
+        c.uLeftLimit = uLeftLimit;
+        c.uRightLimit = uRightLimit;
         for (int i = 0; i < COUNT; i++) {
-            c.sensors[i] = sensors[i].copy();
             c.servos[i] = servos[i].copy();
         }
-        c.plant = plant.copy();
-        c.controller = controller.copy();
         return c;
     }
 
@@ -310,42 +122,55 @@ public final class TurretServoConfig {
     }
 
     public JSONObject toJson() throws JSONException {
-        JSONArray sArr = new JSONArray();
         JSONArray mArr = new JSONArray();
         for (int i = 0; i < COUNT; i++) {
-            sArr.put(sensors[i].toJson());
             mArr.put(servos[i].toJson());
         }
         return new JSONObject()
-                .put("version", version)
-                .put("kind", "biobuzz-turret-servo-calib")
-                .put("hardwareCalibrated", hardwareCalibrated)
-                .put("spanRad", spanRad)
-                .put("forwardRad", forwardRad)
-                .put("sensorGearRatio", sensorGearRatio)
-                .put("rightStopPhaseRad", rightStopPhaseRad)
-                .put("sensors", sArr)
-                .put("servos", mArr)
-                .put("plant", plant.toJson())
-                .put("controller", controller.toJson());
+                .put("version", VERSION)
+                .put("kind", KIND)
+                .put("calibrated", calibrated)
+                .put("step2Done", step2Done)
+                .put("step3Done", step3Done)
+                .put("step4Done", step4Done)
+                .put("uFront", uFront)
+                .put("uRearLeft", uRearLeft)
+                .put("uRearRight", uRearRight)
+                .put("uLeftLimit", uLeftLimit)
+                .put("uRightLimit", uRightLimit)
+                .put("servos", mArr);
     }
 
     public static TurretServoConfig fromJson(JSONObject doc) {
         TurretServoConfig cfg = defaults();
         if (doc == null) return cfg;
-        cfg.version = doc.optInt("version", 1);
-        cfg.hardwareCalibrated = doc.optBoolean("hardwareCalibrated", false);
-        cfg.spanRad = Maths.clip(finiteOr(doc.optDouble("spanRad"), cfg.spanRad), Math.PI / 2, Maths.TURN);
-        cfg.forwardRad = Maths.clip(finiteOr(doc.optDouble("forwardRad"), cfg.forwardRad), 0.0, cfg.spanRad);
-        cfg.sensorGearRatio = Maths.clip(finiteOr(doc.optDouble("sensorGearRatio"), cfg.sensorGearRatio), 0.25, 20.0);
-        cfg.rightStopPhaseRad = Maths.wrap(finiteOr(doc.optDouble("rightStopPhaseRad"), 0.0));
-        JSONArray sArr = doc.optJSONArray("sensors");
-        if (sArr != null) {
-            for (int i = 0; i < Math.min(COUNT, sArr.length()); i++) {
-                JSONObject item = sArr.optJSONObject(i);
-                if (item != null) cfg.sensors[i] = SensorCalib.fromJson(item, RobotConfig.TURRET_ANALOGS[i]);
-            }
+        int ver = doc.optInt("version", 0);
+        String kind = doc.optString("kind");
+        boolean isV3 = ver >= VERSION && KIND.equals(kind);
+        boolean isV2 = ver == 2 && "biobuzz-turret-positional-v2".equals(kind);
+        if (!isV3 && !isV2) return cfg;
+
+        cfg.version = VERSION;
+        cfg.calibrated = doc.optBoolean("calibrated", false);
+        if (isV3) {
+            cfg.step2Done = doc.optBoolean("step2Done", cfg.calibrated);
+            cfg.step3Done = doc.optBoolean("step3Done", cfg.calibrated);
+            cfg.step4Done = doc.optBoolean("step4Done", cfg.calibrated);
+            cfg.uFront = Maths.clip(finiteOr(doc.optDouble("uFront"), cfg.uFront), -0.15, 0.15);
+            cfg.uRearLeft = Maths.clip(finiteOr(doc.optDouble("uRearLeft"), cfg.uRearLeft), 0.10, 0.50);
+            cfg.uRearRight = Maths.clip(finiteOr(doc.optDouble("uRearRight"), cfg.uRearRight), -0.50, -0.10);
+        } else {
+            // Preserve previously saved v2 servo centers/polarities cleanly while migrating keys to Forward=0
+            cfg.step2Done = true;
+            cfg.step3Done = true;
+            cfg.step4Done = cfg.calibrated;
+            cfg.uFront = Maths.clip(finiteOr(doc.optDouble("uRear"), cfg.uFront), -0.15, 0.15);
+            cfg.uRearLeft = Maths.clip(finiteOr(doc.optDouble("uFwdLeft"), cfg.uRearLeft), 0.10, 0.50);
+            cfg.uRearRight = Maths.clip(finiteOr(doc.optDouble("uFwdRight"), cfg.uRearRight), -0.50, -0.10);
         }
+        cfg.uLeftLimit = Maths.clip(finiteOr(doc.optDouble("uLeftLimit"), cfg.uLeftLimit), 0.15, 0.55);
+        cfg.uRightLimit = Maths.clip(finiteOr(doc.optDouble("uRightLimit"), cfg.uRightLimit), -0.55, -0.15);
+
         JSONArray mArr = doc.optJSONArray("servos");
         if (mArr != null) {
             for (int i = 0; i < Math.min(COUNT, mArr.length()); i++) {
@@ -353,43 +178,105 @@ public final class TurretServoConfig {
                 if (item != null) cfg.servos[i] = ServoCalib.fromJson(item, RobotConfig.TURRET_SERVOS[i]);
             }
         }
-        cfg.plant = PlantParams.fromJson(doc.optJSONObject("plant"));
-        cfg.controller = ControllerParams.fromJson(doc.optJSONObject("controller"));
         return cfg;
     }
 
-    public boolean geometryValid() {
-        return Double.isFinite(spanRad) && spanRad >= Math.PI / 2 && spanRad <= Maths.TURN
-                && Double.isFinite(forwardRad) && forwardRad >= 0.0 && forwardRad <= spanRad + Math.toRadians(10)
-                && Double.isFinite(sensorGearRatio) && sensorGearRatio > 0.2;
+    public double posPerRadLeft() {
+        return Math.max(1e-4, (uRearLeft - uFront) / Math.PI);
     }
 
-    public boolean sensorsValid() {
-        int count = 0;
-        for (SensorCalib s : sensors) {
-            if (s != null && s.enabled && Math.abs(s.polarity) == 1 && s.vMax > s.vMin + 0.2) count++;
+    public double posPerRadRight() {
+        return Math.max(1e-4, (uFront - uRearRight) / Math.PI);
+    }
+
+    public double phiLeftMaxRad() {
+        return Math.PI + Math.max(0.0, (uLeftLimit - uRearLeft) / posPerRadLeft());
+    }
+
+    public double phiRightMinRad() {
+        return -Math.PI - Math.max(0.0, (uRearRight - uRightLimit) / posPerRadRight());
+    }
+
+    public double totalSpanRad() {
+        return phiLeftMaxRad() - phiRightMinRad();
+    }
+
+    /** Piecewise-linear map from mechanical turret angle phi (rad, 0 = straight forward 正前, CCW+) to logical servo delta u. */
+    public double phiToLogicalU(double phiRad) {
+        if (!Double.isFinite(phiRad)) return uFront;
+        double clamped = Maths.clip(phiRad, phiRightMinRad(), phiLeftMaxRad());
+        double u = clamped >= 0.0
+                ? uFront + clamped * posPerRadLeft()
+                : uFront + clamped * posPerRadRight();
+        return Maths.clip(u, uRightLimit, uLeftLimit);
+    }
+
+    /** Inverse piecewise-linear map from logical servo delta u to mechanical turret angle phi (rad). */
+    public double logicalUToPhi(double u) {
+        if (!Double.isFinite(u)) return 0.0;
+        double clamped = Maths.clip(u, uRightLimit, uLeftLimit);
+        double phi = clamped >= uFront
+                ? (clamped - uFront) / posPerRadLeft()
+                : (clamped - uFront) / posPerRadRight();
+        return Maths.clip(phi, phiRightMinRad(), phiLeftMaxRad());
+    }
+
+    /** Computes [uMin, uMax] intersected across all enabled servos so raw PWM stays within [0.01, 0.99]. */
+    public double[] safeLogicalUBounds() {
+        double uMin = -0.49;
+        double uMax = 0.49;
+        boolean any = false;
+        for (ServoCalib s : servos) {
+            if (s == null || !s.enabled) continue;
+            any = true;
+            double lo, hi;
+            if (s.polarity >= 0) {
+                lo = 0.01 - s.centerPos;
+                hi = 0.99 - s.centerPos;
+            } else {
+                lo = s.centerPos - 0.99;
+                hi = s.centerPos - 0.01;
+            }
+            uMin = Math.max(uMin, lo);
+            uMax = Math.min(uMax, hi);
         }
-        return count >= 2;
+        if (!any || uMin >= uMax) return new double[]{-0.45, 0.45};
+        return new double[]{uMin, uMax};
     }
 
     public boolean servosValid() {
         int count = 0;
         for (ServoCalib s : servos) {
-            if (s != null && s.enabled && Math.abs(s.polarity) == 1) count++;
+            if (s != null && s.enabled && Math.abs(s.polarity) == 1
+                    && Double.isFinite(s.centerPos) && s.centerPos >= 0.05 && s.centerPos <= 0.95) {
+                count++;
+            }
         }
         return count >= 1;
     }
 
-    public double meanBacklashRad() {
+    public boolean landmarksValid() {
+        return Maths.finite(uFront, uRearLeft, uRearRight, uLeftLimit, uRightLimit)
+                && uRightLimit < uRearRight - 0.005
+                && uRearRight < uFront - 0.12
+                && uFront < uRearLeft - 0.12
+                && uRearLeft < uLeftLimit - 0.005;
+    }
+
+    public boolean isValid() {
+        return servosValid() && landmarksValid();
+    }
+
+    public double meanBacklashPos() {
         double sum = 0.0;
         int n = 0;
         for (ServoCalib s : servos) {
-            if (s != null && s.enabled && Double.isFinite(s.backlashRad)) {
-                sum += s.backlashRad;
+            if (s != null && s.enabled && Double.isFinite(s.backlashPos)) {
+                sum += s.backlashPos;
                 n++;
             }
         }
-        return n > 0 ? sum / n : 0.015;
+        return n > 0 ? sum / n : 0.0;
     }
 
     private static double finiteOr(double val, double fallback) {

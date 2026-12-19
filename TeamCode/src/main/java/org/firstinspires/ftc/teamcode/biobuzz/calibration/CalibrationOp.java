@@ -11,7 +11,7 @@ import org.firstinspires.ftc.teamcode.biobuzz.subsystems.RearStatusLed;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Base LinearOpMode for self-tests, bundling loop control, measurements, and step scoring. */
+/** Base LinearOpMode for self-tests, bundling loop control and measurement helpers. */
 abstract class CalibrationOp extends LinearOpMode {
     CalibrationStore store;
     BatteryVoltage battery;
@@ -55,6 +55,7 @@ abstract class CalibrationOp extends LinearOpMode {
                 sleep(50);
             }
         } finally {
+            ControlLoop.disableAllServos(hardwareMap);
             ControlLoop.safeStop("尾灯", lights::stop);
         }
     }
@@ -103,31 +104,6 @@ abstract class CalibrationOp extends LinearOpMode {
             sleep(25);
         }
         return false;
-    }
-
-    boolean choosePid(BayesianPidSearch search, BayesianPidSearch.Review candidate, Runnable display)
-            throws InterruptedException {
-        return choosePid("请选择 PID。A 保存最佳新值，B 保留旧值。代价越低越好。", search, candidate, display);
-    }
-
-    boolean choosePid(String prompt, BayesianPidSearch search, BayesianPidSearch.Review candidate, Runnable display)
-            throws InterruptedException {
-        return confirm(prompt, () -> {
-            showPidReview("旧 PID", search.incumbent());
-            showPidReview("最佳新 PID", candidate);
-            display.run();
-        });
-    }
-
-    void showPidReview(String title, BayesianPidSearch.Review row) {
-        if (row == null) return;
-        telemetry.addData(title + " P / I / D", "%.3f / %.3f / %.3f", row.gains[0], row.gains[1], row.gains[2]);
-        if (row.qualified()) telemetry.addData(title + " 复测", "%d/%d 组通过，代价 %.3f",
-                row.passed, BayesianPidSearch.VERIFICATION_ROUNDS, row.score);
-        else if (Double.isFinite(row.measuredScore)) telemetry.addData(title + " 复测", "%d/%d 组通过（均价 %.3f），%s",
-                row.passed, BayesianPidSearch.VERIFICATION_ROUNDS, row.measuredScore, row.firstFailure);
-        else telemetry.addData(title + " 复测", "%d/%d 组通过，%s",
-                row.passed, BayesianPidSearch.VERIFICATION_ROUNDS, row.firstFailure);
     }
 
     interface Tick {
@@ -237,103 +213,6 @@ abstract class CalibrationOp extends LinearOpMode {
                 for (double[] point : points) intercepts.add(point[1] - slope * point[0]);
                 return new double[]{Math.max(0, intercepts.median()), slope};
             }
-        }
-    }
-
-    /** Normalized step response cost evaluator with ITAE and glitch-tolerant leaky hold. */
-    static final class StepScore {
-        private final double duration;
-        private double errorArea, itae, overshoot, tailTime, tailError, tailSquare, effort, lastPower, maxProgress;
-        private double lastSample, withinToleranceSince = Double.NaN;
-        private double leakyQuietTime;
-        private double quietTime, quietError, quietSquare, quietAbsolute;
-        private boolean endedEarly;
-
-        StepScore(double duration) { this.duration = duration; }
-
-        void sample(double time, double dt, double progress, double power, boolean withinTolerance) {
-            sample(time, dt, progress, power, withinTolerance, false);
-        }
-
-        void sampleLeaky(double time, double dt, double progress, double power, boolean withinTolerance) {
-            sample(time, dt, progress, power, withinTolerance, true);
-        }
-
-        private void sample(double time, double dt, double progress, double power, boolean withinTolerance, boolean leaky) {
-            double error = 1 - progress;
-            errorArea += Math.abs(error) * dt;
-            itae += time * Math.abs(error) * dt;
-            maxProgress = Math.max(maxProgress, progress);
-            overshoot = Math.max(overshoot, -error);
-            effort += Math.abs(power - lastPower);
-            lastPower = power;
-            if (time > duration * 0.65) {
-                tailTime += dt;
-                tailError += error * dt;
-                tailSquare += error * error * dt;
-            }
-            lastSample = time;
-            if (withinTolerance) {
-                if (!Double.isFinite(withinToleranceSince)) withinToleranceSince = time;
-                leakyQuietTime += dt;
-                quietTime += dt;
-                quietError += error * dt;
-                quietSquare += error * error * dt;
-                quietAbsolute += Math.abs(error) * dt;
-            } else {
-                if (leaky) {
-                    leakyQuietTime = Math.max(0.0, leakyQuietTime - 2.0 * dt);
-                    if (leakyQuietTime <= 0.0) {
-                        withinToleranceSince = Double.NaN;
-                        quietTime = quietError = quietSquare = quietAbsolute = 0;
-                    }
-                } else {
-                    leakyQuietTime = 0;
-                    withinToleranceSince = Double.NaN;
-                    quietTime = quietError = quietSquare = quietAbsolute = 0;
-                }
-            }
-        }
-
-        boolean finishIfSettled(double hold) {
-            endedEarly = Double.isFinite(settlingTime(hold));
-            return endedEarly;
-        }
-
-        double settlingTime(double hold) {
-            if (leakyQuietTime >= hold) {
-                return Math.max(hold, lastSample);
-            }
-            return lastSample - withinToleranceSince >= hold
-                    ? withinToleranceSince + hold : Double.POSITIVE_INFINITY;
-        }
-
-        double normalizedItae() {
-            return itae / Math.max(1e-6, 0.5 * duration * duration);
-        }
-
-        double maxProgress() { return maxProgress; }
-        double effort() { return effort; }
-        double scoreWithSettlingTime(double hold) {
-            double st = settlingTime(hold);
-            double normSettle = Double.isFinite(st) ? st / duration : 1.15;
-            return 1.35 * normSettle + 0.50 * score();
-        }
-
-        double overshoot() { return overshoot; }
-
-        double score() {
-            if (endedEarly && quietTime > 1e-6) {
-                double area = errorArea + Math.max(0, duration - lastSample) * quietAbsolute / quietTime;
-                return score(area, quietError / quietTime, quietSquare / quietTime);
-            }
-            if (tailTime < duration * 0.05) return normalizedItae() + 1.5 * overshoot + 1.5;
-            return score(errorArea, tailError / tailTime, tailSquare / tailTime);
-        }
-
-        private double score(double area, double mean, double meanSquare) {
-            double deviation = Math.sqrt(Math.max(0, meanSquare - mean * mean));
-            return area / duration + 1.8 * Math.abs(mean) + 2 * deviation + 1.5 * overshoot + 0.05 * effort;
         }
     }
 }

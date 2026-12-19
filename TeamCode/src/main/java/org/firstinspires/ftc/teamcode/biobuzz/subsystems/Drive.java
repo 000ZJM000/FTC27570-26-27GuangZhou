@@ -85,6 +85,60 @@ public final class Drive {
         }
     }
 
+    /** TeleOp command ramp limiting sudden startup, braking, and direction reversals along 2D translation + turn. */
+    public static final class CommandRamp {
+        public double forward;
+        public double left;
+        public double turn;
+
+        public void reset() {
+            forward = 0;
+            left = 0;
+            turn = 0;
+        }
+
+        public void setImmediate(double reqForward, double reqLeft, double reqTurn) {
+            forward = sanitizeTarget(reqForward);
+            left = sanitizeTarget(reqLeft);
+            turn = sanitizeTarget(reqTurn);
+        }
+
+        public void update(double reqForward, double reqLeft, double reqTurn, double dtSeconds, double rampSeconds) {
+            double f = sanitizeTarget(reqForward);
+            double l = sanitizeTarget(reqLeft);
+            double t = sanitizeTarget(reqTurn);
+            if (!Double.isFinite(rampSeconds) || rampSeconds <= 1e-4) {
+                forward = f;
+                left = l;
+                turn = t;
+                return;
+            }
+            double safeDt = Double.isFinite(dtSeconds) ? Maths.clip(dtSeconds, 0.0, 0.25) : 0.0;
+            double maxStep = safeDt / rampSeconds;
+
+            double df = f - forward;
+            double dl = l - left;
+            double dist = Math.hypot(df, dl);
+            if (dist <= maxStep || dist <= 1e-9) {
+                forward = f;
+                left = l;
+            } else {
+                double ratio = maxStep / dist;
+                forward += df * ratio;
+                left += dl * ratio;
+            }
+
+            turn += Maths.clip(t - turn, -maxStep, maxStep);
+            if (t == 0 && Math.abs(turn) < 1e-9) {
+                turn = 0;
+            }
+        }
+
+        private static double sanitizeTarget(double v) {
+            return Double.isFinite(v) ? Maths.clip(v, -1.0, 1.0) : 0.0;
+        }
+    }
+
     /** Per-direction inverse mapping from turn stick [-1, 1] to 12 V turn command. */
     public static final class TurnLinearity {
         private static final int LENGTH = 11;

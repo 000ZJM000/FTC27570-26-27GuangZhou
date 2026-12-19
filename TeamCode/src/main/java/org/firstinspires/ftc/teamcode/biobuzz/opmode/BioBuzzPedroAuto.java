@@ -133,7 +133,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 telemetry.addData("终点 X / Y / 车头", "%.2f / %.2f in / %.0f°",
                         end.x(), end.y(), Math.toDegrees(end.heading()));
                 telemetry.addLine("PP 场地图角度 | 0° 朝右 · 90° 朝上 · 180° 朝左 · 270° 朝下");
-                telemetry.addLine("保持底盘静止，把云台轻摆到最右端后 START");
+                telemetry.addLine("保持底盘静止（云台 420° 绝对舵机无需手摆寻零）后 START");
                 telemetry.update();
                 sleep(25);
             }
@@ -166,6 +166,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             final PedroDrive driveToStop = mecanum;
             if (driveToStop != null) ControlLoop.safeStop("Pedro 底盘", () -> driveToStop.stop(true));
             if (mechanisms != null) mechanisms.stop();
+            ControlLoop.disableAllServos(hardwareMap);
             recordState(pinpoint, mechanisms);
         }
 
@@ -178,8 +179,8 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                         Math.toDegrees(pinpoint.heading));
             }
             telemetry.addData("Pinpoint", pinpoint.status);
-            telemetry.addData("自动接续", RobotStateStorage.hasAutoPose() && RobotStateStorage.hasTurretHome()
-                    ? "已保存位姿与云台零位，可直接进手动" : "接续数据不完整");
+            telemetry.addData("自动接续", RobotStateStorage.hasAutoPose() && RobotStateStorage.hasTurretPhi()
+                    ? "已保存位姿与云台角度，可直接进手动" : "接续数据不完整");
             telemetry.addLine(status);
             telemetry.update();
             sleep(50);
@@ -333,9 +334,8 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         if (pinpoint != null && pinpoint.hasPositionAnchor()) {
             RobotStateStorage.recordAutoPose(pinpoint.forward, pinpoint.left, pinpoint.heading);
         }
-        if (mechanisms != null && mechanisms.hasTurretHome()) {
-            RobotStateStorage.recordTurretHome(mechanisms.turretHomePhaseRad());
-            RobotStateStorage.recordTurretSample(mechanisms.turretLastPhaseRad(), mechanisms.turretAngle());
+        if (mechanisms != null && mechanisms.hasTurretPhi()) {
+            RobotStateStorage.recordTurretPhi(mechanisms.turretPhi());
         }
     }
 
@@ -611,10 +611,6 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             turret = optional("云台", () -> new Turret(map, store, battery));
             shotMap = optional("射界数据", () -> new ShotMap(store));
             shot = new ShotSequence(turret, flywheel, intake, true);
-            if (intake == null) {
-                initializeServo(map, RobotConfig.INTAKE_LEFT_SERVO, RobotConfig.SL_UP);
-                initializeServo(map, RobotConfig.INTAKE_RIGHT_SERVO, RobotConfig.SR_UP);
-            }
             if (flywheel == null) initializeServo(map, RobotConfig.BLOCKER_SERVO, RobotConfig.SB_IDLE);
             if (turret != null) turret.teachingMode(true);
         }
@@ -623,25 +619,23 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             frontLockedAtInit = keepFrontAtInit;
             if (!keepFrontAtInit && front != null) front.moveToHome();
             if (turret != null) {
-                turret.teachingMode(false);
-                if (turret.calibrated()) {
-                    turret.homeAtRight();
-                    if (turret.isHomed()) {
-                        RobotStateStorage.recordTurretHome(turret.homePhaseRad());
-                        RobotStateStorage.recordTurretSample(turret.lastPhaseRad(), turret.angle);
-                    } else {
-                        RobotStateStorage.clearTurretHome();
-                    }
+                if (armShooting && turret.calibrated()) {
+                    turret.engageAt(0.0);
+                    RobotStateStorage.recordTurretPhi(turret.angle);
+                } else {
+                    turret.teachingMode(true);
                 }
+            }
+            if (intake != null) {
+                if (armShooting) intake.set(false, false, false);
+                else intake.stop();
             }
             armed = armShooting;
             startedAt = lastUpdate = Maths.time();
         }
 
-        boolean hasTurretHome() { return turret != null && turret.isHomed() && !turret.outOfTravel(); }
-        double turretHomePhaseRad() { return turret == null ? 0.0 : turret.homePhaseRad(); }
-        double turretLastPhaseRad() { return turret == null ? 0.0 : turret.lastPhaseRad(); }
-        double turretAngle() { return turret == null ? 0 : turret.angle; }
+        boolean hasTurretPhi() { return turret != null && turret.ready(); }
+        double turretPhi() { return turret == null ? 0.0 : turret.angle; }
         String frontStatus() { return front == null ? "初始化失败" : front.status(); }
         String shotMapStatus() { return shotMap == null ? "射界数据读取失败" : shotMap.description(); }
         void lowerFront(boolean lowered) { if (!frontLockedAtInit && front != null) front.setLowered(lowered); }
@@ -658,7 +652,6 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             if (!armed) return false;
             double dt = Maths.clip(now - lastUpdate, 0.001, 0.25);
             lastUpdate = now;
-            if (turret != null) turret.sample(dt);
             boolean positionForAim = CornerAim.positionForAim(pose);
             aim = CornerAim.fromPose(shotMap, pose, braking);
             fallbackAim = aim == null && pose.headingUsable() && positionForAim
@@ -681,6 +674,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                     && now - startedAt >= Math.max(0.0, RobotConfig.AUTO_STARTUP_SPINUP_SECONDS);
             setFeeding(shot.update(triggerPressed, false, noFireZone, trackingTurret, false,
                     targetRpm, true, false, startupReady, Math.max(0.0, RobotConfig.AUTO_RPM_SETTLE_SECONDS)));
+            if (intake != null) intake.set(collecting, feeding, false);
             if (triggerPressed) {
                 shotStatus = noFireZone ? "禁射区，继续瞄准"
                         : feeding ? "正在供弹" : shot.waitingStatus();
@@ -692,11 +686,11 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             telemetry.addData("Pinpoint 右 / 前 / 车头", "%.2f / %.2f 格 / %+.1f°，%s",
                     -pose.left / RobotConfig.TILE_MM, pose.forward / RobotConfig.TILE_MM,
                     Math.toDegrees(pose.heading), pose.status);
-            if (turret != null && turret.encoderReady()) {
-                telemetry.addData("云台实际 / 目标", "%.1f° / %.1f°%s", Math.toDegrees(turret.angle),
-                        Math.toDegrees(turret.target), turret.rewinding() ? "，回转中" : "");
+            if (turret != null && turret.ready()) {
+                telemetry.addData("云台机械角 / 目标", "%.1f° / %.1f°%s", Math.toDegrees(turret.angle),
+                        Math.toDegrees(turret.target), turret.rewinding() ? "，回转过渡中" : "");
             } else {
-                telemetry.addData("云台", "编码器未就绪");
+                telemetry.addData("云台", "未校准或未就绪");
             }
             if (flywheel != null && flywheel.rpmCalibrated()) {
                 telemetry.addData("飞轮实际 / 目标", "%.0f / %.0f RPM", flywheel.rpm(),
@@ -714,13 +708,13 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             telemetry.addData("射界目标场地方向", aim != null ? String.format("%+.1f°", Math.toDegrees(aim.bearing))
                     : fallbackAim != null ? String.format("几何保底 %+.1f°", Math.toDegrees(fallbackAim.bearing))
                     : "保朝向 / 默认转速");
-            if (turret != null && turret.encoderReady()) {
-                telemetry.addData("云台实际 / 目标", "%.1f° / %.1f°%s", Math.toDegrees(turret.angle),
-                        Math.toDegrees(turret.target), turret.rewinding() ? "，回转中" : "");
+            if (turret != null && turret.ready()) {
+                telemetry.addData("云台机械角 / 目标", "%.1f° / %.1f°%s", Math.toDegrees(turret.angle),
+                        Math.toDegrees(turret.target), turret.rewinding() ? "，回转过渡中" : "");
                 if (pose.headingUsable()) telemetry.addData("实际发射场地方向", "%+.1f°",
                         Math.toDegrees(Maths.wrap(pose.heading + turret.boreRelative())));
             } else {
-                telemetry.addData("云台", "编码器未就绪");
+                telemetry.addData("云台", "未校准或未就绪");
             }
             if (flywheel != null && flywheel.rpmCalibrated()) {
                 telemetry.addData("飞轮实际 / 目标", "%.0f / %.0f RPM", flywheel.rpm(),
@@ -738,7 +732,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             shot.releaseTrigger();
             feeding = false;
             if (flywheel != null) flywheel.stop();
-            if (turret != null) ControlLoop.safeStop("云台", () -> turret.teachingMode(false));
+            if (turret != null) ControlLoop.safeStop("云台", () -> turret.teachingMode(true));
             if (intake != null) ControlLoop.safeStop("供弹", () -> intake.set(collecting, false, false));
         }
 

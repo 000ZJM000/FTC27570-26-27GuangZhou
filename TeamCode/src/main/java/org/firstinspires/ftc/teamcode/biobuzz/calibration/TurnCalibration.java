@@ -27,7 +27,10 @@ public final class TurnCalibration extends CalibrationOp {
 
     @Override void calibrate() throws InterruptedException {
         Turret turret = optionalTurret();
-        if (turret != null) turret.teachingMode(false);
+        if (turret != null) {
+            if (turret.calibrated()) turret.engageAt(0.0);
+            else turret.teachingMode(true);
+        }
         Drive drive = new Drive(hardwareMap);
         PinpointPose pose = new PinpointPose(hardwareMap, battery);
         try {
@@ -109,7 +112,7 @@ public final class TurnCalibration extends CalibrationOp {
             offerLiveTest(drive, pose, fitted);
         } finally {
             drive.stop();
-            if (turret != null) turret.teachingMode(false);
+            if (turret != null) turret.teachingMode(true);
         }
     }
 

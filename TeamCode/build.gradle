@@ -37,6 +37,7 @@ abstract class PackagePedroRoute extends DefaultTask {
     @PathSensitive(PathSensitivity.NONE)
     abstract RegularFileProperty getDirectParkNearRouteFile()
 
+    @Optional
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
     abstract RegularFileProperty getShotModelFile()
@@ -72,9 +73,11 @@ abstract class PackagePedroRoute extends DefaultTask {
                 into('pedro')
                 rename { 'direct-park-near-route.json' }
             }
-            from(shotModel) {
-                into('biobuzz')
-                rename { 'shot_model.json' }
+            if (shotModel.isPresent() && shotModel.get().asFile.exists()) {
+                from(shotModel) {
+                    into('biobuzz')
+                    rename { 'shot_model.json' }
+                }
             }
             into(assets)
         }
@@ -86,7 +89,10 @@ def copyPedroRoute = tasks.register('copyPedroRoute', PackagePedroRoute) {
     waitShootParkRouteFile.set(rootProject.layout.projectDirectory.file('PP/等待后打预制park.json'))
     directParkFarRouteFile.set(rootProject.layout.projectDirectory.file('PP/直接停远.json'))
     directParkNearRouteFile.set(rootProject.layout.projectDirectory.file('PP/直接停近.json'))
-    shotModelFile.set(rootProject.layout.projectDirectory.file('测点/shot_model.json'))
+    def bundledShotModel = rootProject.layout.projectDirectory.file('测点/shot_model.json')
+    if (bundledShotModel.asFile.exists()) {
+        shotModelFile.set(bundledShotModel)
+    }
     assetsDirectory.set(layout.buildDirectory.dir('generated/pedroRouteAssets'))
 }
 
