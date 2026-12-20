@@ -11,28 +11,40 @@ import org.firstinspires.ftc.teamcode.biobuzz.subsystems.Turret;
 public final class Aiming {
     private Aiming() {}
 
-    /** Aim solution combining ShotMap query with moving-lead bearing and line-of-sight angular rate. */
+    /** Aim solution combining ShotMap SOTM query with 70ms servo response pre-prediction. */
     public static final class CornerAim {
-        public final double bearing, rpm;
+        public final double bearing, currentBearing, rpm;
         public final int goal;
         private final double lineRate;
 
-        private CornerAim(int goal, ShotVectorField.Vector shot, double lineRate) {
+        private CornerAim(int goal, ShotVectorField.Vector predictedShot, double currentBearing, double lineRate) {
             this.goal = goal;
-            bearing = shot.bearing();
-            rpm = shot.rpm();
+            this.bearing = predictedShot.bearing();
+            this.currentBearing = currentBearing;
+            this.rpm = predictedShot.rpm();
             this.lineRate = lineRate;
         }
 
         public static CornerAim fromPose(ShotMap map, PinpointPose pose, boolean braking) {
             if (map == null || !map.available() || !pose.headingUsable()
                     || !positionForAim(pose)) return null;
-            boolean rightHalf = -pose.left >= FieldTargets.FIELD_TILES * RobotConfig.TILE_MM / 2;
-            ShotMotion motion = new ShotMotion(pose);
-            ShotVectorField.Vector shot = motion.predict(map, rightHalf, braking);
-            if (shot == null) return null;
-            return new CornerAim(rightHalf ? 4 : 3, shot,
-                    motion.lineRate(map.goalRight(rightHalf), map.goalForward(rightHalf)));
+            double now = Maths.time();
+            double stalePosSec = pose.positionStaleSeconds(now);
+            double leadSec = stalePosSec + Math.max(0.0, RobotConfig.TURRET_SERVO_LEAD_SECONDS);
+            ShotMotion motion = new ShotMotion(pose, braking);
+            boolean rightHalf = (RobotConfig.ENABLE_MOVING_LEAD ? motion.predictedRight(leadSec) : -pose.left)
+                    >= FieldTargets.FIELD_TILES * RobotConfig.TILE_MM / 2;
+            ShotVectorField.Vector currentShot = motion.predictAtHorizon(map, rightHalf, stalePosSec);
+            ShotVectorField.Vector leadShot = RobotConfig.ENABLE_MOVING_LEAD && leadSec > stalePosSec + 1e-4
+                    ? motion.predictAtHorizon(map, rightHalf, leadSec)
+                    : currentShot;
+            if (leadShot == null) return null;
+            double currBearing = currentShot != null ? currentShot.bearing() : leadShot.bearing();
+            double dtLead = leadSec - stalePosSec;
+            double rate = RobotConfig.ENABLE_MOVING_LEAD && dtLead > 1e-4 && currentShot != null
+                    ? Maths.wrap(leadShot.bearing() - currBearing) / dtLead
+                    : motion.lineRate(map.goalRight(rightHalf), map.goalForward(rightHalf));
+            return new CornerAim(rightHalf ? 4 : 3, leadShot, currBearing, rate);
         }
 
         public static double targetRpm(CornerAim aim) {
@@ -44,13 +56,13 @@ public final class Aiming {
         }
 
         public static boolean noFireZone(PinpointPose pose) {
-            return pose.positionValid && pose.headingValid
+            return positionForAim(pose) && pose.headingUsable()
                     && FieldTargets.fullyInNoFireZone(pose.forward, pose.left, pose.heading);
         }
 
         public static void track(Turret turret, PinpointPose pose, CornerAim aim, double yawTrim, double turn, double dt) {
             if (aim == null) turret.aim(pose, 0, 0, 0, yawTrim, turn, dt);
-            else turret.aim(pose, aim.goal, aim.bearing, aim.lineRate, yawTrim, turn, dt);
+            else turret.aimPredicted(pose, aim.goal, aim.currentBearing, aim.bearing, aim.lineRate, yawTrim, turn, dt);
         }
     }
 
@@ -102,60 +114,106 @@ public final class Aiming {
         }
     }
 
-    /** Shoot-on-the-move release delay and flight-time lead extrapolation. */
+    /** 70ms servo-response pose prediction + flight-time * velocity shoot-on-the-move extrapolation. */
     public static final class ShotMotion {
+        private final PinpointPose pose;
+        private final boolean braking;
+        private final double baseForward, baseLeft;
+        private final double baseForwardVel, baseLeftVel;
+        private final double baseForwardAccel, baseLeftAccel;
         private final double right, forward, rightRate, forwardRate;
-        private final double cos, sin, rightOrbitRate, forwardOrbitRate;
 
         public ShotMotion(PinpointPose pose) {
-            cos = Math.cos(pose.heading);
-            sin = Math.sin(pose.heading);
+            this(pose, false);
+        }
+
+        public ShotMotion(PinpointPose pose, boolean braking) {
+            this.pose = pose;
+            this.braking = braking;
+            this.baseForward = pose.forward;
+            this.baseLeft = pose.left;
+            boolean velOk = pose.velocityUsable();
+            this.baseForwardVel = velOk ? pose.forwardVelocity : 0.0;
+            this.baseLeftVel = velOk ? pose.leftVelocity : 0.0;
+            this.baseForwardAccel = velOk ? pose.forwardAccel : 0.0;
+            this.baseLeftAccel = velOk ? pose.leftAccel : 0.0;
+
+            double cos = Math.cos(pose.heading);
+            double sin = Math.sin(pose.heading);
             double orbitForward = cos * RobotConfig.TURRET_FORWARD_MM + sin * RobotConfig.TURRET_RIGHT_MM;
             double orbitRight = -sin * RobotConfig.TURRET_FORWARD_MM + cos * RobotConfig.TURRET_RIGHT_MM;
-            forward = pose.forward + orbitForward;
-            right = -pose.left + orbitRight;
-            rightRate = pose.positionValid ? -pose.leftVelocity : 0;
-            forwardRate = pose.positionValid ? pose.forwardVelocity : 0;
-            rightOrbitRate = -orbitForward * pose.yawRate;
-            forwardOrbitRate = orbitRight * pose.yawRate;
+            this.forward = baseForward + orbitForward;
+            this.right = -baseLeft + orbitRight;
+            this.forwardRate = baseForwardVel + orbitRight * pose.yawRate;
+            this.rightRate = -baseLeftVel - orbitForward * pose.yawRate;
+        }
+
+        public double predictedRight(double horizonSec) {
+            double h = Math.max(0.0, horizonSec);
+            double kAcc = Maths.clip(RobotConfig.TURRET_ACCEL_CORRECTION, 0.0, 1.0);
+            double corrLeftVel = baseLeftVel + kAcc * baseLeftAccel * h;
+            if (braking && baseLeftVel * corrLeftVel < 0.0) corrLeftVel = 0.0;
+            return -(baseLeft + corrLeftVel * h);
         }
 
         public ShotVectorField.Vector predict(ShotMap map, boolean rightHalf, boolean braking) {
+            double now = Maths.time();
+            double leadSec = pose.positionStaleSeconds(now) + Math.max(0.0, RobotConfig.TURRET_SERVO_LEAD_SECONDS);
+            ShotMotion effective = this.braking == braking ? this : new ShotMotion(pose, braking);
+            return effective.predictAtHorizon(map, rightHalf, leadSec);
+        }
+
+        public ShotVectorField.Vector predictAtHorizon(ShotMap map, boolean rightHalf, double horizonSec) {
             double tile = RobotConfig.TILE_MM;
             if (!RobotConfig.ENABLE_MOVING_LEAD) {
                 return map.sample(right / tile, forward / tile, rightHalf);
             }
+            double h = Math.max(0.0, horizonSec);
+            double kAcc = Maths.clip(RobotConfig.TURRET_ACCEL_CORRECTION, 0.0, 1.0);
+
+            double corrFwdVel = baseForwardVel + kAcc * baseForwardAccel * h;
+            double corrLeftVel = baseLeftVel + kAcc * baseLeftAccel * h;
+            if (braking) {
+                if (baseForwardVel * corrFwdVel < 0.0) corrFwdVel = 0.0;
+                if (baseLeftVel * corrLeftVel < 0.0) corrLeftVel = 0.0;
+            }
+
+            double predHeading = pose.predictHeading(h);
+            double cos = Math.cos(predHeading);
+            double sin = Math.sin(predHeading);
+            double orbitForward = cos * RobotConfig.TURRET_FORWARD_MM + sin * RobotConfig.TURRET_RIGHT_MM;
+            double orbitRight = -sin * RobotConfig.TURRET_FORWARD_MM + cos * RobotConfig.TURRET_RIGHT_MM;
+
+            double predForward = baseForward + corrFwdVel * h + orbitForward;
+            double predRight = -(baseLeft + corrLeftVel * h) + orbitRight;
+            double predYawRate = pose.predictYawRate(h);
+            double totalForwardVel = corrFwdVel + orbitRight * predYawRate;
+            double totalRightVel = -corrLeftVel - orbitForward * predYawRate;
+
             double goalRightMm = tile * map.goalRight(rightHalf);
             double goalForwardMm = tile * map.goalForward(rightHalf);
-            double range = Math.hypot(right - goalRightMm, forward - goalForwardMm);
-            double delay = RobotConfig.SHOT_RELEASE_SECONDS;
-            double totalForwardRate = forwardRate + forwardOrbitRate;
-            double totalRightRate = rightRate + rightOrbitRate;
-            double vf = cos * totalForwardRate - sin * totalRightRate;
-            double vr = sin * totalForwardRate + cos * totalRightRate;
+            double range = Math.hypot(predRight - goalRightMm, predForward - goalForwardMm);
             double maxLead = Math.min(Math.max(450.0, RobotConfig.SOTM_MAX_LEAD_MM), Math.max(450.0, 0.75 * range));
             double scaleFactor = Math.max(0.0, RobotConfig.SOTM_LEAD_SCALE);
             double flight = flightTime(range);
-            double leadRight = 0, leadForward = 0;
+            double leadRight = 0.0, leadForward = 0.0;
             for (int iter = 0; iter < 2; iter++) {
-                double along = scaleFactor * lead(vf, braking ? RobotConfig.BRAKE_FORWARD_MM_S2 : 0, delay, flight);
-                double across = scaleFactor * lead(vr, braking ? RobotConfig.BRAKE_SIDE_MM_S2 : 0, delay, flight);
-                leadRight = -sin * along + cos * across;
-                leadForward = cos * along + sin * across;
+                leadRight = scaleFactor * totalRightVel * flight;
+                leadForward = scaleFactor * totalForwardVel * flight;
                 double leadNorm = Math.hypot(leadRight, leadForward);
                 if (leadNorm > maxLead) {
                     double clipScale = maxLead / leadNorm;
                     leadRight *= clipScale;
                     leadForward *= clipScale;
                 }
-                flight = flightTime(Math.hypot(right + leadRight - goalRightMm, forward + leadForward - goalForwardMm));
+                flight = flightTime(Math.hypot(predRight + leadRight - goalRightMm, predForward + leadForward - goalForwardMm));
             }
-            return map.sample((right + leadRight) / tile, (forward + leadForward) / tile, rightHalf);
+            return map.sample((predRight + leadRight) / tile, (predForward + leadForward) / tile, rightHalf);
         }
 
         public double lineRate(double goalRightTiles, double goalForwardTiles) {
-            return ShotMap.lineRate(right, forward, rightRate + rightOrbitRate,
-                    forwardRate + forwardOrbitRate, goalRightTiles * RobotConfig.TILE_MM,
+            return ShotMap.lineRate(right, forward, rightRate,
+                    forwardRate, goalRightTiles * RobotConfig.TILE_MM,
                     goalForwardTiles * RobotConfig.TILE_MM);
         }
 

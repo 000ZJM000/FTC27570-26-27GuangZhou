@@ -35,7 +35,7 @@ public final class RobotConfig {
     public static final String[] TURRET_SERVOS = {"ST1", "ST2", "ST3", "ST4"};
     public static final double TURRET_PWM_MIN_US = 500.0;
     public static final double TURRET_PWM_MAX_US = 2500.0;
-    public static final double TURRET_PWM_FRAME_US = 20000.0;
+    public static final double TURRET_PWM_FRAME_US = 3003.0; // 333 Hz (BYNX Ultra spec)
     public static final double TURRET_SERVO_STROKE_DEG = 180.0;
     public static final double TURRET_GEAR_SPEEDUP = 2.7;
     public static final double TURRET_FULL_STROKE_DEG = TURRET_SERVO_STROKE_DEG * TURRET_GEAR_SPEEDUP; // 486.0 deg
@@ -95,7 +95,8 @@ public final class RobotConfig {
 
     public static double TURRET_NONLINEAR_RAMP_SECONDS = 0.20;
     public static double TURRET_NONLINEAR_JUMP_DEG = 5.0;
-    public static double TURRET_SERVO_LEAD_SECONDS = 0.035;
+    public static double TURRET_SERVO_LEAD_SECONDS = 0.070;
+    public static double TURRET_ACCEL_CORRECTION = 0.50;
     public static double TURRET_SETTLE_SECONDS = 0.06;
     public static double TURRET_SETTLE_DEG_PER_SEC = 540.0;
 

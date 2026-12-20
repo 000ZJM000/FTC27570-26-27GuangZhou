@@ -29,6 +29,10 @@ public final class PinpointPose {
     private static final double HEADING_SLACK = Math.toRadians(4.5);
     private static final double MAX_POSITION_RATE = 5000.0;
     private static final double POSITION_SLACK_MM = 120.0;
+    private static final double ACCEL_FILTER_TAU = 0.035;
+    private static final double MAX_YAW_ACCEL = 30.0;
+    private static final double MAX_LINEAR_ACCEL = 7000.0;
+    private static final double MAX_HEADING_LEAD_RAD = Math.toRadians(35.0);
     private static final String POSITION_REANCHOR = "Pinpoint 位置需要重新对齐，回起点按 Y";
 
     private final GoBildaPinpointDriver device;
@@ -49,6 +53,7 @@ public final class PinpointPose {
     public boolean headingValid, positionValid;
     public double forward, left, heading, yawRate;
     public double forwardVelocity, leftVelocity;
+    public double forwardAccel, leftAccel, yawAccel;
     public String status = "等待 Pinpoint";
     public String lastFault = "";
     public int faults;
@@ -81,8 +86,8 @@ public final class PinpointPose {
         setPoseGraceUntil = Double.NEGATIVE_INFINITY;
         lastHeadingTime = lastPinpointHeadingTime = previousTime = Double.NEGATIVE_INFINITY;
         lastHeadingSampleTime = 0;
-        lastYawRate = yawRate = 0;
-        forwardVelocity = leftVelocity = 0;
+        lastYawRate = yawRate = yawAccel = 0;
+        forwardVelocity = leftVelocity = forwardAccel = leftAccel = 0;
         headingRejected = positionRejected = false;
         clearReadBackoff();
         try {
@@ -112,8 +117,8 @@ public final class PinpointPose {
             setPoseGraceUntil = Double.NEGATIVE_INFINITY;
             lastHeadingTime = lastPinpointHeadingTime = previousTime = Double.NEGATIVE_INFINITY;
             lastHeadingSampleTime = 0;
-            lastYawRate = yawRate = 0;
-            forwardVelocity = leftVelocity = 0;
+            lastYawRate = yawRate = yawAccel = 0;
+            forwardVelocity = leftVelocity = forwardAccel = leftAccel = 0;
             headingRejected = positionRejected = false;
             clearReadBackoff();
             status = "等待 Pinpoint IMU 校零";
@@ -141,15 +146,27 @@ public final class PinpointPose {
     public void update() {
         headingValid = podsValid = positionValid = false;
         observedYaw = observedYawRate = Double.NaN;
-        yawRate = 0;
         double readStart = Maths.time();
+        if (!isAnchored() || readStart - lastHeadingTime > POSITION_GRACE) {
+            yawRate = yawAccel = 0;
+        }
+        if (!hasPositionAnchor() || readStart - previousTime > POSITION_GRACE) {
+            forwardVelocity = leftVelocity = forwardAccel = leftAccel = 0;
+        }
         battery.update(readStart);
         if (device == null) {
+            yawRate = yawAccel = 0;
             status = "找不到 " + RobotConfig.PINPOINT;
             return;
         }
-        if (!started) return;
+        if (!started) {
+            yawRate = yawAccel = 0;
+            return;
+        }
         if (readStart < nextRead) {
+            yawAccel *= 0.7;
+            forwardAccel *= 0.7;
+            leftAccel *= 0.7;
             return;
         }
 
@@ -175,6 +192,8 @@ public final class PinpointPose {
             clearReadBackoff();
 
             if (state == DeviceStatus.CALIBRATING || state == DeviceStatus.NOT_READY) {
+                yawRate = yawAccel = 0;
+                forwardAccel = leftAccel = 0;
                 if (waitingReset) {
                     calibratingSeen = true;
                     status = "Pinpoint IMU 校零中";
@@ -192,6 +211,7 @@ public final class PinpointPose {
             }
             if (state == DeviceStatus.FAULT_IMU_RUNAWAY && anchored) {
                 needsAnchor = true;
+                yawRate = yawAccel = 0;
             }
             boolean ready = state == DeviceStatus.READY;
             if (!ready && state != DeviceStatus.FAULT_X_POD_NOT_DETECTED
@@ -213,8 +233,11 @@ public final class PinpointPose {
             } else {
                 status = state.name();
             }
-            if (ready) updatePosition(sampleTime, now);
-            else reportFault(state.name());
+            if (ready) updatePosition(sampleTime, now, recoveredFromBadRead);
+            else {
+                forwardAccel = leftAccel = 0;
+                reportFault(state.name());
+            }
         } catch (RuntimeException unavailable) {
             headingValid = podsValid = positionValid = false;
             double now = Maths.time();
@@ -229,6 +252,9 @@ public final class PinpointPose {
         }
         badReads++;
         badReadStreak++;
+        yawAccel *= 0.5;
+        forwardAccel *= 0.5;
+        leftAccel *= 0.5;
         nextRead = now + readRetryDelay;
         readRetryDelay = Math.min(MAX_READ_RETRY_SECONDS, 2 * readRetryDelay);
         reportFault(reason);
@@ -259,6 +285,7 @@ public final class PinpointPose {
             lastJumpAngle = delta;
             lastJumpSeconds = elapsed;
             lastJumpRate = rate;
+            yawAccel = 0;
             if (!headingRejected) {
                 RobotLog.ww("BioBuzzPinpoint",
                         "Heading rejected: raw=%+.2f last=%+.2f delta=%+.2f gyro=%+.2f dt=%.0f ms V_bat=%.2f V measured=%b",
@@ -273,6 +300,13 @@ public final class PinpointPose {
             reportFault("Pinpoint 航向跳变");
             return;
         }
+        if (!inGrace && !skipConsistencyCheck && !headingRejected && !needsAnchor
+                && Double.isFinite(lastPinpointHeadingTime) && elapsed >= 0.002 && elapsed <= 0.12) {
+            double rawYawAccel = Maths.clip((rate - lastYawRate) / elapsed, -MAX_YAW_ACCEL, MAX_YAW_ACCEL);
+            yawAccel += (elapsed / (ACCEL_FILTER_TAU + elapsed)) * (rawYawAccel - yawAccel);
+        } else {
+            yawAccel = 0;
+        }
         if (headingRejected) recoveredHeadingJumps++;
         headingRejected = false;
         sensorYaw = nextYaw;
@@ -284,16 +318,19 @@ public final class PinpointPose {
         if (!needsAnchor) {
             heading = observedYaw;
             yawRate = rate;
+        } else {
+            yawRate = yawAccel = 0;
         }
     }
 
-    private void updatePosition(double sampleTime, double now) {
+    private void updatePosition(double sampleTime, double now, boolean skipAccelUpdate) {
         localX = device.getPosX(DistanceUnit.MM);
         localY = device.getPosY(DistanceUnit.MM);
         double vx = device.getVelX(DistanceUnit.MM);
         double vy = device.getVelY(DistanceUnit.MM);
         podsValid = Maths.finite(localX, localY);
         if (!hasPositionAnchor()) {
+            forwardAccel = leftAccel = 0;
             if (positionNeedsAnchor && !needsAnchor) status = POSITION_REANCHOR;
             else if (!podsValid) reportFault("Pinpoint 位置非有限值");
             return;
@@ -305,6 +342,7 @@ public final class PinpointPose {
         boolean jumped = !inGrace && podsValid && elapsed > 0 && elapsed < 0.20
                 && distance > MAX_POSITION_RATE * window + POSITION_SLACK_MM;
         if (!podsValid || jumped) {
+            forwardAccel = leftAccel = 0;
             if (jumped) {
                 positionJumps++;
                 lastPositionJumpMm = distance;
@@ -322,10 +360,19 @@ public final class PinpointPose {
         forward = localX;
         left = localY;
         if (Maths.finite(vx, vy)) {
+            if (!inGrace && !skipAccelUpdate && !positionRejected && elapsed >= 0.002 && elapsed <= 0.12) {
+                double alpha = elapsed / (ACCEL_FILTER_TAU + elapsed);
+                double rawAx = Maths.clip((vx - forwardVelocity) / elapsed, -MAX_LINEAR_ACCEL, MAX_LINEAR_ACCEL);
+                double rawAy = Maths.clip((vy - leftVelocity) / elapsed, -MAX_LINEAR_ACCEL, MAX_LINEAR_ACCEL);
+                forwardAccel += alpha * (rawAx - forwardAccel);
+                leftAccel += alpha * (rawAy - leftAccel);
+            } else {
+                forwardAccel = leftAccel = 0;
+            }
             forwardVelocity = vx;
             leftVelocity = vy;
         } else {
-            forwardVelocity = leftVelocity = 0;
+            forwardVelocity = leftVelocity = forwardAccel = leftAccel = 0;
         }
         positionRejected = false;
         copySample(sampleTime);
@@ -345,7 +392,7 @@ public final class PinpointPose {
             forward = localX = forwardMm;
             left = localY = -rightMm;
             heading = sensorYaw = wrapped;
-            forwardVelocity = leftVelocity = yawRate = lastYawRate = 0;
+            forwardVelocity = leftVelocity = forwardAccel = leftAccel = yawRate = lastYawRate = yawAccel = 0;
             lastHeadingTime = lastPinpointHeadingTime = previousTime = now;
             lastHeadingSampleTime = now;
             setPoseGraceUntil = now + SET_POSE_GRACE_SECONDS;
@@ -368,6 +415,7 @@ public final class PinpointPose {
         forward = localX;
         left = localY;
         heading = Maths.wrap(sensorYaw);
+        forwardAccel = leftAccel = yawAccel = 0;
         anchored = positionAnchored = true;
         needsAnchor = positionNeedsAnchor = false;
         headingRejected = positionRejected = false;
@@ -405,6 +453,35 @@ public final class PinpointPose {
     }
     public boolean recentlyLocated(double maxAge) {
         return hasPositionAnchor() && Maths.time() - previousTime <= maxAge;
+    }
+    public boolean velocityUsable() {
+        return positionValid || recentlyLocated(POSITION_GRACE);
+    }
+
+    /** Extra age since last heading read during brief I2C backoff frames (0 on normal live reads). */
+    public double headingStaleSeconds(double now) {
+        if (headingValid || !headingUsable() || !Double.isFinite(lastHeadingTime)) return 0.0;
+        return Maths.clip(now - lastHeadingTime, 0.0, 0.10);
+    }
+
+    /** Extra age since last position read during brief I2C backoff frames (0 on normal live reads). */
+    public double positionStaleSeconds(double now) {
+        if (positionValid || !velocityUsable() || !Double.isFinite(previousTime)) return 0.0;
+        return Maths.clip(now - previousTime, 0.0, 0.10);
+    }
+
+    /** Angular rate with conservative 0.5-scaled acceleration correction over horizonSec. */
+    public double predictYawRate(double horizonSec) {
+        double h = Math.max(0.0, horizonSec);
+        double kAcc = Maths.clip(RobotConfig.TURRET_ACCEL_CORRECTION, 0.0, 1.0);
+        return Maths.clip(yawRate + kAcc * yawAccel * h, -MAX_YAW_RATE, MAX_YAW_RATE);
+    }
+
+    /** Extrapolated chassis heading over horizonSec: heading + (yawRate + kAcc * yawAccel * h) * h. */
+    public double predictHeading(double horizonSec) {
+        double h = Math.max(0.0, horizonSec);
+        double omega = predictYawRate(h);
+        return Maths.wrap(heading + Maths.clip(omega * h, -MAX_HEADING_LEAD_RAD, MAX_HEADING_LEAD_RAD));
     }
 
     private void reportFault(String reason) {
