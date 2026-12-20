@@ -11,7 +11,7 @@ import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 
 /**
  * Dual-motor intake/feed subsystem (m-5 main feed/intake + m-6 intake roller) plus FR/FL task servos.
- * Default target power is 0.8, and m-5 applies a configurable 1.0s startup ramp when spinning up.
+ * Both motors apply their commanded power immediately.
  */
 public final class Intake {
     private final DcMotor motor;
@@ -19,7 +19,6 @@ public final class Intake {
     private boolean idleReverseEnabled = true;
     private double power;
     private double rollerPower;
-    private double lastUpdateTime = Maths.time();
     private boolean lastIntakePressed;
     private double rollerForwardUntil = Double.NEGATIVE_INFINITY;
     private double shotOpenedAt = Double.NaN;
@@ -61,7 +60,11 @@ public final class Intake {
         return RobotConfig.INTAKE_ROLLER_INVERT ? rollerPower < 0.0 : rollerPower > 0.0;
     }
 
-    /** Manual LB starts a minimum roller run; the chute still follows the live LB input. */
+    public double manualHoldRemainingSeconds() {
+        return Math.max(0.0, rollerForwardUntil - Maths.time());
+    }
+
+    /** Manual RB starts a minimum roller run; the chute follows the live RB input. */
     public void setManual(boolean intakePressed, boolean shootPressed, boolean blockerOpen, boolean reverseRequested) {
         double now = Maths.time();
         if (intakePressed && !lastIntakePressed) {
@@ -80,9 +83,6 @@ public final class Intake {
 
     private void update(boolean intakeRequested, boolean rollerRequested, boolean shootPressed,
                         boolean blockerOpen, boolean reverseRequested, double now) {
-        double dt = Maths.clip(now - lastUpdateTime, 0.0, 0.25);
-        lastUpdateTime = now;
-
         if (!shootPressed) shotOpenedAt = Double.NaN;
         else if (blockerOpen && !Double.isFinite(shotOpenedAt)) shotOpenedAt = now;
 
@@ -99,7 +99,7 @@ public final class Intake {
             targetRoller = rollerRev;
         } else {
             if (blockerOpen && shootPressed) {
-                if (power <= 0.0) RobotLog.ii("BioBuzzShot", "m-5 feed ramping toward %.2f", RobotConfig.FEED_POWER);
+                if (power <= 0.0) RobotLog.ii("BioBuzzShot", "m-5 feed power %.2f", RobotConfig.FEED_POWER);
                 targetChute = Maths.clip(RobotConfig.FEED_POWER, 0.0, 1.0);
             } else if (intakeRequested && !shootPressed) {
                 targetChute = Maths.clip(RobotConfig.INTAKE_POWER, 0.0, 1.0);
@@ -115,20 +115,8 @@ public final class Intake {
             }
         }
 
-        double nextPower = computeRampedChutePower(power, targetChute, dt, RobotConfig.INTAKE_RAMP_SECONDS);
-        setPower(nextPower);
+        setPower(targetChute);
         setRollerPower(targetRoller);
-    }
-
-    /** Pure helper: 1.0s startup ramp on m-5 chute motor when accelerating; instant 0 on stop. */
-    public static double computeRampedChutePower(double current, double target, double dt, double rampSeconds) {
-        if (target == 0.0) return 0.0;
-        if (rampSeconds <= 1e-3) return target;
-        double base = (current * target < 0.0) ? 0.0 : current;
-        double maxStep = Math.abs(target) * (Math.max(0.0, dt) / rampSeconds);
-        double diff = target - base;
-        if (Math.abs(diff) <= maxStep) return target;
-        return base + Math.copySign(maxStep, diff);
     }
 
     public void stop() {
@@ -138,7 +126,6 @@ public final class Intake {
         }
         power = 0.0;
         rollerPower = 0.0;
-        lastUpdateTime = Maths.time();
         lastIntakePressed = false;
         rollerForwardUntil = Double.NEGATIVE_INFINITY;
         shotOpenedAt = Double.NaN;

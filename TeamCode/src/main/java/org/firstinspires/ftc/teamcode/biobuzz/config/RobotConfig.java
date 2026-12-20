@@ -22,7 +22,7 @@ public final class RobotConfig {
     public static final String INTAKE = "m-5";
     public static final Direction INTAKE_DIRECTION = Direction.REVERSE;
     public static final String INTAKE_ROLLER = "m-6";
-    public static final Direction INTAKE_ROLLER_DIRECTION = Direction.FORWARD;
+    public static final Direction INTAKE_ROLLER_DIRECTION = Direction.REVERSE;
     public static final String FLYWHEEL_LEFT = "m-7", FLYWHEEL_ENCODER_MOTOR = "m-8";
     public static final Direction FLYWHEEL_LEFT_DIRECTION = Direction.FORWARD;
     public static final Direction FLYWHEEL_ENCODER_DIRECTION = Direction.REVERSE;
@@ -85,7 +85,6 @@ public final class RobotConfig {
     // 2-motor intake/feed (m-5 chute + m-6 roller) & 4x positional servo turret V2 tuning
     public static double INTAKE_POWER = 0.8;
     public static double INTAKE_REVERSE_POWER = 0.8;
-    public static double INTAKE_RAMP_SECONDS = 1.0;
     public static double INTAKE_ROLLER_POWER = 0.8;
     public static double INTAKE_ROLLER_IDLE_REVERSE_POWER = 0.4;
     public static double INTAKE_ROLLER_REVERSE_POWER = 0.8;

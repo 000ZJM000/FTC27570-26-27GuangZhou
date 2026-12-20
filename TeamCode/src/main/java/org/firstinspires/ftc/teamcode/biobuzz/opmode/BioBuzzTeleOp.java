@@ -243,7 +243,8 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 double dt = Maths.clip(rawDt, 0.001, 0.25);
                 previous = timestamp;
 
-                boolean reverseRequested = gamepad1.right_bumper;
+                boolean intakeRequested = gamepad1.right_bumper;
+                boolean reverseRequested = gamepad1.left_bumper;
                 boolean triggerHeld = triggerPressed && !reverseRequested;
 
                 boolean rpmLockPressed = gamepad1.right_stick_button && !gamepad1.back;
@@ -377,7 +378,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                         !turretUnlocked && field && positionForAim, turretLockedZero, targetRpm, rpmLockEnabled);
 
                 boolean firing = shooter != null && shooter.feed(releaseShot);
-                if (intake != null) intake.setManual(gamepad1.left_bumper, triggerPressed, firing, reverseRequested);
+                if (intake != null) intake.setManual(intakeRequested, triggerPressed, firing, reverseRequested);
                 if (blockerOpen != firing) {
                     RobotLog.ii("BioBuzzShot", "SB %s", firing ? "opened" : "closed");
                     blockerOpen = firing;
@@ -412,7 +413,10 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                     telemetry.addData("发射模式", rpmLockEnabled ? "锁飞轮转速" : "高速直射");
                     telemetry.addData("微调", "云台 %+.1f° | 转速 %+.0f RPM", Math.toDegrees(yawTrim), rpmTrim);
                     if (taskServos != null) telemetry.addData("FR / FL", taskServos.status());
-                    if (intake != null && intake.hasRoller()) telemetry.addData("吸取滚筒 m-6", "%+.2f", intake.rollerPower());
+                    if (intake != null && intake.hasRoller()) {
+                        telemetry.addData("吸取滚筒 m-6", "%+.2f / RB 保持剩余 %.1f s",
+                                intake.rollerPower(), intake.manualHoldRemainingSeconds());
+                    }
                     if (reverseRequested && intake != null) telemetry.addData("供弹通道", "反转");
                     if (noFireZone) telemetry.addData("射击", "禁射区，继续瞄准");
                     else if (triggerHeld) {
@@ -487,7 +491,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                                     Math.toDegrees(turret.worldError), Math.toDegrees(turret.shotAimTolerance()));
                         }
                     }
-                    telemetry.addLine("主手：LB 吸 (m-6 至少正转5s) | RT 射 | RB 退 | A 无头归零 | X 锁向 | Y 重置 | 左右 ±100RPM | R3 锁速");
+                    telemetry.addLine("主手：RB 吸 (m-6 至少正转5s) | RT 射 | LB 退 | A 无头归零 | X 锁向 | Y 重置 | 左右 ±100RPM | R3 锁速");
                     telemetry.addLine("副手：上下 ±25RPM | 左右 ±0.5° | LB/RB ±5° | Y 重置坐标 | A 锁正前 | X 清微调 | R3 解耦");
                     telemetry.update();
                 }
@@ -497,7 +501,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                     boolean mechanismFault = drive == null || intake == null || shooter == null || turretFault
                             || shooter.faulted() || !shooter.rpmCalibrated() || !shooter.hasBlocker();
                     boolean collecting = !triggerPressed && intake != null
-                            && (gamepad1.left_bumper || intake.rollerForward());
+                            && (intakeRequested || intake.rollerForward());
                     lights.update(rearState(mechanismFault || !field || !positionForAim, reverseRequested,
                             noFireZone, turretUnlocked, turretLockedZero, collecting, aimedReady, rpmLockEnabled));
                 }
