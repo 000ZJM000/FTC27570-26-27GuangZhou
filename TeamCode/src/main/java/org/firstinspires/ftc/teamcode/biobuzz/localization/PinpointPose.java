@@ -3,19 +3,27 @@ package org.firstinspires.ftc.teamcode.biobuzz.localization;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver.DeviceStatus;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver.Register;
+import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
+import com.qualcomm.hardware.rev.RevHubOrientationOnRobot.LogoFacingDirection;
+import com.qualcomm.hardware.rev.RevHubOrientationOnRobot.UsbFacingDirection;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.util.RobotLog;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.AngularVelocity;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.YawPitchRollAngles;
 import org.firstinspires.ftc.teamcode.biobuzz.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.biobuzz.core.BatteryVoltage;
 import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 
 /**
- * Field-frame wrapper around goBILDA Pinpoint with bulk read layout recovery,
- * exponential I2C read backoff, and jump rejection.
+ * Field-frame wrapper around goBILDA Pinpoint with Control Hub internal IMU heading backup
+ * and online cross-calibration.
+ * Pinpoint remains the sole primary authority whenever healthy; Control Hub IMU supplies heading
+ * and yaw rate during Pinpoint bad reads, I2C backoffs, or rejected jumps.
  */
 public final class PinpointPose {
     private static final double HEADING_GRACE = 0.50;
@@ -29,9 +37,17 @@ public final class PinpointPose {
     private static final double HEADING_SLACK = Math.toRadians(4.5);
     private static final double MAX_POSITION_RATE = 5000.0;
     private static final double POSITION_SLACK_MM = 120.0;
+    private static final double HUB_SYNC_PERIOD = 0.05;
+    private static final double HUB_RETRY_SECONDS = 0.50;
+    private static final double HUB_VERIFY_WINDOW_SECONDS = 1.0;
+    private static final double HUB_VERIFY_MIN_TURN = Math.toRadians(10.0);
+    private static final double HUB_VERIFY_ABS_TOL = Math.toRadians(4.0);
+    private static final double HUB_VERIFY_REL_TOL = 0.30;
+    private static final int HUB_MISMATCH_LIMIT = 2;
     private static final String POSITION_REANCHOR = "Pinpoint 位置需要重新对齐，回起点按 Y";
 
     private final GoBildaPinpointDriver device;
+    private final IMU hubImu;
     private final BatteryVoltage battery;
     private boolean started, configured, anchored, positionAnchored, needsAnchor, positionNeedsAnchor, podsValid;
     private boolean waitingReset, calibratingSeen;
@@ -46,13 +62,23 @@ public final class PinpointPose {
     private double nextScopeRestore = Double.NEGATIVE_INFINITY;
     private int rawX, rawY;
 
-    public boolean headingValid, positionValid;
+    private LogoFacingDirection configuredLogoDir;
+    private UsbFacingDirection configuredUsbDir;
+    private boolean hubImuAvailable, hubSynced, hubImuVerified, hubImuMismatch;
+    private double hubYawOffset, lastHubYaw = Double.NaN;
+    private double nextHubSync = Double.NEGATIVE_INFINITY, nextHubRetry = Double.NEGATIVE_INFINITY;
+    private double verifyPinpointYaw, verifyHubYaw, verifyTime = Double.NEGATIVE_INFINITY;
+    private int hubMismatchStreak, hubReadFailures;
+    private String hubImuError = "";
+
+    public boolean headingValid, positionValid, usingHubImu;
     public double forward, left, heading, yawRate;
     public double forwardVelocity, leftVelocity;
     public String status = "等待 Pinpoint";
     public String lastFault = "";
     public int faults;
     public int badReads, recoveredReads, badReadStreak;
+    public int hubFallbackEvents, hubFallbackFrames;
     public int headingJumps, recoveredHeadingJumps;
     public double lastJumpAngle, lastJumpSeconds, lastJumpRate;
     public int positionJumps;
@@ -65,7 +91,9 @@ public final class PinpointPose {
 
     public PinpointPose(HardwareMap map, BatteryVoltage battery) {
         device = map.tryGet(GoBildaPinpointDriver.class, RobotConfig.PINPOINT);
+        hubImu = map.tryGet(IMU.class, RobotConfig.HUB_IMU);
         this.battery = battery;
+        configureHubImu(RobotConfig.HUB_IMU_LOGO_DIR, RobotConfig.HUB_IMU_USB_DIR);
     }
 
     /**
@@ -74,7 +102,7 @@ public final class PinpointPose {
      */
     public boolean attachExisting() {
         if (device == null) return false;
-        started = headingValid = podsValid = positionValid = false;
+        started = headingValid = podsValid = positionValid = usingHubImu = false;
         configured = false;
         waitingReset = calibratingSeen = false;
         anchored = positionAnchored = needsAnchor = positionNeedsAnchor = false;
@@ -84,6 +112,9 @@ public final class PinpointPose {
         lastYawRate = yawRate = 0;
         forwardVelocity = leftVelocity = 0;
         headingRejected = positionRejected = false;
+        hubSynced = false;
+        nextHubSync = Double.NEGATIVE_INFINITY;
+        resetHubVerify();
         clearReadBackoff();
         try {
             configure();
@@ -99,7 +130,7 @@ public final class PinpointPose {
     /** Configures Pinpoint and triggers async resetPosAndIMU() for Autonomous / Calibration start. */
     public boolean startImu() {
         if (device == null) return false;
-        started = headingValid = podsValid = positionValid = false;
+        started = headingValid = podsValid = positionValid = usingHubImu = false;
         configured = false;
         try {
             configure();
@@ -115,6 +146,9 @@ public final class PinpointPose {
             lastYawRate = yawRate = 0;
             forwardVelocity = leftVelocity = 0;
             headingRejected = positionRejected = false;
+            hubSynced = false;
+            nextHubSync = Double.NEGATIVE_INFINITY;
+            resetHubVerify();
             clearReadBackoff();
             status = "等待 Pinpoint IMU 校零";
             return true;
@@ -139,28 +173,43 @@ public final class PinpointPose {
     }
 
     public void update() {
+        boolean wasUsingHub = usingHubImu;
         headingValid = podsValid = positionValid = false;
+        usingHubImu = false;
         observedYaw = observedYawRate = Double.NaN;
         yawRate = 0;
         double readStart = Maths.time();
         battery.update(readStart);
+        ensureHubImuOrientation();
         if (device == null) {
-            status = "找不到 " + RobotConfig.PINPOINT;
+            if (!tryHubFallback(readStart, "找不到 " + RobotConfig.PINPOINT, wasUsingHub)) {
+                status = "找不到 " + RobotConfig.PINPOINT;
+            }
             return;
         }
         if (!started) return;
         if (readStart < nextRead) {
+            tryHubFallback(readStart, lastFault.isEmpty() ? "Pinpoint 退避等待" : lastFault, wasUsingHub);
             return;
         }
 
         try {
             if (!configured) {
                 configure();
+            } else if (firmwareVersion == 0) {
+                int version = device.getDeviceVersion();
+                if (version < 1) {
+                    failRead("等待 Pinpoint 固件读数", readStart);
+                    tryHubFallback(readStart, "Pinpoint 固件坏读", wasUsingHub);
+                    return;
+                }
+                firmwareVersion = version;
             }
             // A Pinpoint restart resets custom bulk layout. Always allow restoration in both Auto and TeleOp.
             if (firmwareVersion >= 3 && badReadStreak >= 4 && readStart >= nextScopeRestore) {
                 nextScopeRestore = readStart + BULK_SCOPE_RETRY_SECONDS;
                 restoreBulkScope();
+                tryHubFallback(readStart, "Pinpoint 重建布局", wasUsingHub);
                 return;
             }
             device.update();
@@ -168,6 +217,7 @@ public final class PinpointPose {
             double now = Maths.time();
             if (state == DeviceStatus.FAULT_BAD_READ) {
                 failRead(state.name(), now);
+                tryHubFallback(now, state.name(), wasUsingHub);
                 return;
             }
             boolean recoveredFromBadRead = badReadStreak > 0;
@@ -199,6 +249,7 @@ public final class PinpointPose {
                     && state != DeviceStatus.FAULT_NO_PODS_DETECTED) {
                 status = state.name();
                 if (anchored || state == DeviceStatus.FAULT_IMU_RUNAWAY) reportFault(status);
+                tryHubFallback(now, state.name(), wasUsingHub);
                 return;
             }
             if (ready) {
@@ -207,11 +258,21 @@ public final class PinpointPose {
             }
             double sampleTime = readStart + 0.5 * (now - readStart);
             updateHeading(sampleTime, now, recoveredFromBadRead);
-            if (!headingValid) return;
+            if (!headingValid) {
+                tryHubFallback(now, "Pinpoint 航向跳变", wasUsingHub);
+                return;
+            }
             if (needsAnchor) {
                 status = "Pinpoint 需要重新对齐，回起点按 Y";
+                tryHubFallback(now, "Pinpoint 需重对齐", wasUsingHub);
             } else {
+                if (wasUsingHub) {
+                    RobotLog.ii("BioBuzzPinpoint", "Pinpoint recovered -> primary (heading=%+.1f deg)",
+                            Math.toDegrees(heading));
+                    resetHubVerify();
+                }
                 status = state.name();
+                syncHubImu(sampleTime, now, wasUsingHub || !hubSynced);
             }
             if (ready) updatePosition(sampleTime, now);
             else reportFault(state.name());
@@ -220,6 +281,7 @@ public final class PinpointPose {
             double now = Maths.time();
             String reason = "Pinpoint 读取失败 " + unavailable.getClass().getSimpleName();
             failRead(reason, now);
+            tryHubFallback(now, reason, wasUsingHub);
         }
     }
 
@@ -352,8 +414,11 @@ public final class PinpointPose {
             anchored = true;
             needsAnchor = positionNeedsAnchor = false;
             headingRejected = positionRejected = false;
+            usingHubImu = false;
             headingValid = podsValid = positionAnchored = positionValid = true;
             status = DeviceStatus.READY.name();
+            resetHubVerify();
+            syncHubImu(now, now, true);
             return true;
         } catch (RuntimeException failure) {
             reportFault("Pinpoint 设置坐标失败");
@@ -371,10 +436,13 @@ public final class PinpointPose {
         anchored = positionAnchored = true;
         needsAnchor = positionNeedsAnchor = false;
         headingRejected = positionRejected = false;
+        usingHubImu = false;
         lastHeadingTime = lastPinpointHeadingTime = now;
         positionValid = true;
         copySample(lastHeadingSampleTime);
         status = DeviceStatus.READY.name();
+        resetHubVerify();
+        syncHubImu(lastHeadingSampleTime, now, true);
         return true;
     }
 
@@ -401,10 +469,187 @@ public final class PinpointPose {
     public double observedYaw() { return observedYaw; }
     public double observedYawRate() { return observedYawRate; }
     public boolean headingUsable() {
-        return isAnchored() && Maths.time() - lastHeadingTime <= HEADING_GRACE;
+        return (isAnchored() || (usingHubImu && anchored)) && Maths.time() - lastHeadingTime <= HEADING_GRACE;
     }
     public boolean recentlyLocated(double maxAge) {
         return hasPositionAnchor() && Maths.time() - previousTime <= maxAge;
+    }
+
+    public boolean hubImuAvailable() { return hubImuAvailable; }
+    public boolean hubImuReady() {
+        return RobotConfig.ENABLE_HUB_IMU_BACKUP && hubImuAvailable && hubSynced && !hubImuMismatch;
+    }
+    public boolean hubImuMismatch() { return hubImuMismatch; }
+    public boolean hubImuVerified() { return hubImuVerified; }
+    public double hubHeading() {
+        return hubSynced && Double.isFinite(lastHubYaw) ? Maths.wrap(lastHubYaw + hubYawOffset) : Double.NaN;
+    }
+    public String imuSource() { return usingHubImu ? "HUB" : "PINPOINT"; }
+
+    public String hubImuSummary() {
+        if (!RobotConfig.ENABLE_HUB_IMU_BACKUP) return "已关闭 (Dashboard)";
+        if (hubImu == null) return "未配置 " + RobotConfig.HUB_IMU;
+        if (!hubImuAvailable) {
+            return String.format("不可用 (%s) [%s/%s]",
+                    hubImuError.isEmpty() ? "未就绪" : hubImuError, configuredLogoDir, configuredUsbDir);
+        }
+        if (hubImuMismatch) {
+            return String.format("朝向不一致，已禁用补位 [%s/%s]", configuredLogoDir, configuredUsbDir);
+        }
+        if (usingHubImu) {
+            return String.format("正在补位 (%+.1f° / 累计 %d 次)", Math.toDegrees(heading), hubFallbackEvents);
+        }
+        if (!hubSynced) {
+            return String.format("等待 Pinpoint 同步 [%s/%s]", configuredLogoDir, configuredUsbDir);
+        }
+        return String.format("就绪%s [%s/%s] 补位 %d 次",
+                hubImuVerified ? "·已校验" : "", configuredLogoDir, configuredUsbDir, hubFallbackEvents);
+    }
+
+    private void ensureHubImuOrientation() {
+        if (hubImu == null) return;
+        LogoFacingDirection logo = RobotConfig.HUB_IMU_LOGO_DIR != null
+                ? RobotConfig.HUB_IMU_LOGO_DIR : RobotConfig.HUB_LOGO_FACING;
+        UsbFacingDirection usb = RobotConfig.HUB_IMU_USB_DIR != null
+                ? RobotConfig.HUB_IMU_USB_DIR : RobotConfig.HUB_USB_FACING;
+        if (logo != configuredLogoDir || usb != configuredUsbDir) {
+            configureHubImu(logo, usb);
+        }
+    }
+
+    private void configureHubImu(LogoFacingDirection logo, UsbFacingDirection usb) {
+        LogoFacingDirection resolvedLogo = logo != null ? logo : RobotConfig.HUB_LOGO_FACING;
+        UsbFacingDirection resolvedUsb = usb != null ? usb : RobotConfig.HUB_USB_FACING;
+        configuredLogoDir = resolvedLogo;
+        configuredUsbDir = resolvedUsb;
+        hubSynced = false;
+        hubImuVerified = false;
+        hubImuMismatch = false;
+        hubMismatchStreak = 0;
+        lastHubYaw = Double.NaN;
+        nextHubSync = Double.NEGATIVE_INFINITY;
+        nextHubRetry = Double.NEGATIVE_INFINITY;
+        resetHubVerify();
+        if (hubImu == null) {
+            hubImuAvailable = false;
+            hubImuError = "未配置 " + RobotConfig.HUB_IMU;
+            return;
+        }
+        try {
+            boolean ok = hubImu.initialize(new IMU.Parameters(
+                    new RevHubOrientationOnRobot(resolvedLogo, resolvedUsb)));
+            hubImuAvailable = ok;
+            hubImuError = ok ? "" : "初始化返回 false";
+        } catch (RuntimeException failure) {
+            hubImuAvailable = false;
+            hubImuError = failure instanceof IllegalArgumentException
+                    ? "朝向配置冲突"
+                    : failure.getClass().getSimpleName();
+            RobotLog.ww("BioBuzzPinpoint", "Hub IMU init failed (%s/%s): %s",
+                    resolvedLogo, resolvedUsb, failure);
+        }
+    }
+
+    private void resetHubVerify() {
+        verifyTime = Double.NEGATIVE_INFINITY;
+        verifyPinpointYaw = verifyHubYaw = 0;
+    }
+
+    private void syncHubImu(double sampleTime, double now, boolean force) {
+        if (!RobotConfig.ENABLE_HUB_IMU_BACKUP || !hubImuAvailable || now < nextHubRetry) return;
+        if (!force && now < nextHubSync) return;
+        try {
+            double hubStart = Maths.time();
+            YawPitchRollAngles angles = hubImu.getRobotYawPitchRollAngles();
+            double hubEnd = Maths.time();
+            double hubYaw = angles.getYaw(AngleUnit.RADIANS);
+            if (!Double.isFinite(hubYaw)) return;
+            double lag = Maths.clip((hubStart + 0.5 * (hubEnd - hubStart)) - sampleTime, 0.0, 0.02);
+            double alignedHeading = Maths.wrap(heading + yawRate * lag);
+
+            if (!force && now >= setPoseGraceUntil) {
+                if (!Double.isFinite(verifyTime) || now - verifyTime > HUB_VERIFY_WINDOW_SECONDS) {
+                    verifyPinpointYaw = alignedHeading;
+                    verifyHubYaw = hubYaw;
+                    verifyTime = now;
+                } else {
+                    double dPin = Maths.wrap(alignedHeading - verifyPinpointYaw);
+                    if (Math.abs(dPin) >= HUB_VERIFY_MIN_TURN) {
+                        double dHub = Maths.wrap(hubYaw - verifyHubYaw);
+                        double err = Math.abs(Maths.wrap(dHub - dPin));
+                        double tol = Math.max(HUB_VERIFY_ABS_TOL, HUB_VERIFY_REL_TOL * Math.abs(dPin));
+                        if (err <= tol) {
+                            hubMismatchStreak = 0;
+                            hubImuMismatch = false;
+                            hubImuVerified = true;
+                        } else {
+                            hubMismatchStreak++;
+                            if (hubMismatchStreak >= HUB_MISMATCH_LIMIT && !hubImuMismatch) {
+                                hubImuMismatch = true;
+                                RobotLog.ww("BioBuzzPinpoint",
+                                        "Hub IMU orientation mismatch! dPin=%+.1f deg dHub=%+.1f deg (logo=%s usb=%s)",
+                                        Math.toDegrees(dPin), Math.toDegrees(dHub),
+                                        configuredLogoDir, configuredUsbDir);
+                            }
+                        }
+                        verifyPinpointYaw = alignedHeading;
+                        verifyHubYaw = hubYaw;
+                        verifyTime = now;
+                    }
+                }
+            }
+
+            hubYawOffset = Maths.wrap(alignedHeading - hubYaw);
+            lastHubYaw = hubYaw;
+            hubSynced = true;
+            hubImuError = "";
+            nextHubSync = now + HUB_SYNC_PERIOD;
+        } catch (RuntimeException failure) {
+            nextHubRetry = now + HUB_RETRY_SECONDS;
+            hubImuError = failure.getClass().getSimpleName();
+            if (hubReadFailures++ == 0) {
+                RobotLog.ww("BioBuzzPinpoint", "Hub IMU sync failed: %s", failure);
+            }
+        }
+    }
+
+    private boolean tryHubFallback(double now, String reason, boolean wasUsingHub) {
+        if (!RobotConfig.ENABLE_HUB_IMU_BACKUP || waitingReset || !anchored
+                || !hubImuAvailable || !hubSynced || hubImuMismatch || now < nextHubRetry) {
+            return false;
+        }
+        try {
+            YawPitchRollAngles angles = hubImu.getRobotYawPitchRollAngles();
+            AngularVelocity velocity = hubImu.getRobotAngularVelocity(AngleUnit.RADIANS);
+            double hubYaw = angles.getYaw(AngleUnit.RADIANS);
+            if (!Double.isFinite(hubYaw)) return false;
+            double hubRate = velocity != null ? velocity.zRotationRate : 0;
+            if (!Double.isFinite(hubRate) || Math.abs(hubRate) > MAX_YAW_RATE) hubRate = 0;
+
+            lastHubYaw = hubYaw;
+            heading = Maths.wrap(hubYaw + hubYawOffset);
+            yawRate = hubRate;
+            headingValid = true;
+            lastHeadingTime = now;
+            usingHubImu = true;
+            hubImuError = "";
+            hubFallbackFrames++;
+            if (!wasUsingHub) {
+                hubFallbackEvents++;
+                RobotLog.ww("BioBuzzPinpoint",
+                        "Hub IMU fallback active (%s): hubYaw=%+.1f deg heading=%+.1f deg rate=%+.1f deg/s",
+                        reason, Math.toDegrees(hubYaw), Math.toDegrees(heading), Math.toDegrees(hubRate));
+            }
+            status = "Hub IMU 补位 (" + reason + ")";
+            return true;
+        } catch (RuntimeException failure) {
+            nextHubRetry = now + HUB_RETRY_SECONDS;
+            hubImuError = failure.getClass().getSimpleName();
+            if (hubReadFailures++ == 0) {
+                RobotLog.ww("BioBuzzPinpoint", "Hub IMU fallback read failed: %s", failure);
+            }
+            return false;
+        }
     }
 
     private void reportFault(String reason) {

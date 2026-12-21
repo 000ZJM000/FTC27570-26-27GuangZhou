@@ -85,7 +85,7 @@ public final class Drive {
         }
     }
 
-    /** TeleOp command ramp limiting sudden startup, braking, and direction reversals along 2D translation + turn. */
+    /** TeleOp startup ramp (instant braking/deceleration, smooth 0 -> full acceleration). */
     public static final class CommandRamp {
         public double forward;
         public double left;
@@ -116,21 +116,40 @@ public final class Drive {
             double safeDt = Double.isFinite(dtSeconds) ? Maths.clip(dtSeconds, 0.0, 0.25) : 0.0;
             double maxStep = safeDt / rampSeconds;
 
-            double df = f - forward;
-            double dl = l - left;
-            double dist = Math.hypot(df, dl);
-            if (dist <= maxStep || dist <= 1e-9) {
+            double reqMag = Math.hypot(f, l);
+            double curMag = Math.hypot(forward, left);
+            if (reqMag <= 1e-6) {
+                forward = 0.0;
+                left = 0.0;
+            } else if (curMag > 1e-6 && (f * forward + l * left) <= 0.0) {
+                // Sharp reversal (>= 90 deg): drop old direction immediately, then ramp 0 -> target.
+                double ratio = Math.min(1.0, maxStep / reqMag);
+                forward = f * ratio;
+                left = l * ratio;
+            } else if (reqMag <= curMag) {
+                // Slowing down / easing off: no braking ramp.
                 forward = f;
                 left = l;
             } else {
-                double ratio = maxStep / dist;
-                forward += df * ratio;
-                left += dl * ratio;
+                double df = f - forward;
+                double dl = l - left;
+                double dist = Math.hypot(df, dl);
+                if (dist <= maxStep || dist <= 1e-9) {
+                    forward = f;
+                    left = l;
+                } else {
+                    double ratio = maxStep / dist;
+                    forward += df * ratio;
+                    left += dl * ratio;
+                }
             }
 
-            turn += Maths.clip(t - turn, -maxStep, maxStep);
-            if (t == 0 && Math.abs(turn) < 1e-9) {
-                turn = 0;
+            if (t == 0.0 || (Math.signum(t) == Math.signum(turn) && Math.abs(t) <= Math.abs(turn))) {
+                turn = t;
+            } else if (turn != 0.0 && Math.signum(t) != Math.signum(turn)) {
+                turn = Maths.clip(t, -maxStep, maxStep);
+            } else {
+                turn += Maths.clip(t - turn, -maxStep, maxStep);
             }
         }
 

@@ -6,8 +6,8 @@ import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 /**
  * Positional 420-degree turret kinematics models:
  * 1) {@link Range420}: hysteresis-preserving branch planner across the ~60 deg forward overlap.
- * 2) {@link NonlinearJumpRamp}: mandatory 0.2s C1 raised-cosine ramp on nonlinear position jumps
- *    with ZERO lag during smooth continuous tracking.
+ * 2) {@link NonlinearJumpRamp}: legacy C1 raised-cosine jump ramp helper.
+ * 3) {@link VelocityRampLimiter}: second-order speed cap (80%) + 0.30s startup/braking/reversal ramp.
  */
 public final class TurretModels {
     private static final double MAX_RAMP_RATE = 25.0; // rad/s cap on analytical C1 derivative
@@ -15,9 +15,9 @@ public final class TurretModels {
     private TurretModels() {}
 
     /**
-     * Branch selector for a 420-degree rear-centered turret:
-     * phi = 0 is straight rear (正后); phi = +pi and -pi are both straight forward (正前).
-     * Keeps the active branch inside the ~60 deg forward overlap without unnecessary flipping,
+     * Branch selector for a 420-degree forward-centered turret:
+     * phi = 0 is straight forward (正前); phi = +pi and -pi are both straight backward (正后).
+     * Keeps the active branch inside the ~60 deg rear overlap without unnecessary flipping,
      * and triggers a clean 360-degree unwrap only at soft travel limits.
      */
     public static final class Range420 {
@@ -65,7 +65,7 @@ public final class TurretModels {
 
         /** Pure query without mutating hysteresis state; returns NaN if outside [minPhi, maxPhi]. */
         public double preview(double boreBearingRad, double refPhiRad) {
-            double base = Maths.wrap(boreBearingRad - Math.PI);
+            double base = Maths.wrap(boreBearingRad);
             double best = Double.NaN;
             double bestDist = Double.POSITIVE_INFINITY;
             for (int k = -1; k <= 1; k++) {
@@ -83,7 +83,7 @@ public final class TurretModels {
         }
 
         private double nearestClamped(double boreBearingRad, double refPhiRad) {
-            double base = Maths.wrap(boreBearingRad - Math.PI);
+            double base = Maths.wrap(boreBearingRad);
             double best = Maths.clip(base, minPhi, maxPhi);
             double bestDist = Double.POSITIVE_INFINITY;
             for (int k = -1; k <= 1; k++) {
@@ -98,10 +98,9 @@ public final class TurretModels {
             return best;
         }
 
-        /** Closer of the two straight-forward branches (boreBearing = 0, i.e., phi = +pi or -pi). */
+        /** Center straight forward (phi = 0) when centered at 0.50. */
         public double nearestForward(double currentPhiRad) {
-            double best = preview(0.0, currentPhiRad);
-            return Double.isFinite(best) ? best : nearestClamped(0.0, currentPhiRad);
+            return Maths.clip(0.0, minPhi, maxPhi);
         }
     }
 
@@ -123,7 +122,7 @@ public final class TurretModels {
         private double pendingDuration;
         private double prevRawTarget;
         private double elapsed;
-        private double duration = 0.20;
+        private double duration = 0.30;
         private double rampedTarget;
         private double rampedRate;
 
@@ -212,5 +211,162 @@ public final class TurretModels {
         public double rampedTarget() { return rampedTarget; }
         public double rampedRate() { return rampedRate; }
         public double progress() { return active ? Maths.clip(elapsed / Math.max(0.05, duration), 0.0, 1.0) : 1.0; }
+    }
+
+    /**
+     * Second-order kinematic limiter enforcing:
+     * - speed cap at vMax (default 80% of TURRET_FULL_SPEED_DEG_PER_SEC)
+     * - linear acceleration/braking/reversal ramp of 0 <-> vMax in rampSeconds (default 0.30 s)
+     * - exact discrete trapezoidal braking envelope so stops and reversals never overshoot
+     * - zero lag during smooth continuous tracking below vMax and aMax
+     */
+    public static final class VelocityRampLimiter {
+        private boolean initialized;
+        private boolean ramping;
+        private double position;
+        private double velocity;
+
+        public void reset() {
+            initialized = false;
+            ramping = false;
+            position = 0.0;
+            velocity = 0.0;
+        }
+
+        public void reset(double currentPosition) {
+            position = Double.isFinite(currentPosition) ? currentPosition : 0.0;
+            velocity = 0.0;
+            initialized = true;
+            ramping = false;
+        }
+
+        public double position() { return position; }
+        public double velocity() { return velocity; }
+        public boolean isRamping() { return ramping; }
+        public boolean isMoving() { return Math.abs(velocity) > 1e-4; }
+
+        public double trackPosition(double targetPos, double targetVel, double dt,
+                                    double minPos, double maxPos) {
+            return trackPosition(targetPos, targetVel, dt, minPos, maxPos,
+                    RobotConfig.turretMaxSpeedRadPerSec(),
+                    RobotConfig.TURRET_SPEED_RAMP_SECONDS);
+        }
+
+        public double trackPosition(double targetPos, double targetVel, double dt,
+                                    double minPos, double maxPos,
+                                    double maxSpeed, double rampSeconds) {
+            double lo = Math.min(minPos, maxPos);
+            double hi = Math.max(minPos, maxPos);
+            double vMax = Math.max(1e-4, maxSpeed);
+            double aMax = vMax / Math.max(0.05, rampSeconds);
+            double safeDt = Maths.clip(dt, 0.0005, 0.25);
+            double xRef = Maths.clip(Double.isFinite(targetPos) ? targetPos : position, lo, hi);
+            double vRef = Maths.clip(Double.isFinite(targetVel) ? targetVel : 0.0, -vMax, vMax);
+            if (!initialized) {
+                reset(xRef);
+                return position;
+            }
+
+            double eRel = (xRef - position) - vRef * safeDt;
+            double dir = eRel >= 0.0 ? 1.0 : -1.0;
+            double vRelAlong = Math.max(0.0, (velocity - vRef) * dir);
+            double uBrake = safeNextBrakingSpeed(Math.abs(eRel), vRelAlong, aMax, safeDt);
+            double uSafe = Math.abs(eRel) <= 1e-9
+                    ? 0.0
+                    : dir * Math.min(Math.abs(eRel) / safeDt, uBrake);
+            double vRawDes = vRef + uSafe;
+            double vDes = Maths.clip(vRawDes, -vMax, vMax);
+
+            // Soft-limit braking headroom at [lo, hi] (exact trapezoidal zero-overshoot envelope)
+            vDes = Math.min(vDes, safeNextBrakingSpeed(Math.max(0.0, hi - position), Math.max(0.0, velocity), aMax, safeDt));
+            vDes = Math.max(vDes, -safeNextBrakingSpeed(Math.max(0.0, position - lo), Math.max(0.0, -velocity), aMax, safeDt));
+
+            double maxDv = aMax * safeDt;
+            double dvReq = vDes - velocity;
+            boolean accelLimited = Math.abs(dvReq) > maxDv + 1e-6;
+            boolean speedLimited = Math.abs(vRawDes) > vMax + 1e-6;
+            double nextVel = Maths.clip(velocity + Maths.clip(dvReq, -maxDv, maxDv), -vMax, vMax);
+            double nextPos = position + 0.5 * (velocity + nextVel) * safeDt;
+
+            if (Math.abs(vRef) < 1e-6
+                    && Math.abs(xRef - position) <= 0.5 * maxDv * safeDt
+                    && Math.abs(velocity) <= maxDv) {
+                nextPos = xRef;
+                nextVel = 0.0;
+                accelLimited = false;
+            }
+
+            if (nextPos >= hi) {
+                nextPos = hi;
+                if (nextVel > 0.0) nextVel = 0.0;
+            } else if (nextPos <= lo) {
+                nextPos = lo;
+                if (nextVel < 0.0) nextVel = 0.0;
+            }
+
+            position = nextPos;
+            velocity = nextVel;
+            ramping = accelLimited || speedLimited || Math.abs(xRef - position) > Math.toRadians(0.5);
+            return position;
+        }
+
+        public double trackVelocity(double targetVel, double dt,
+                                    double minPos, double maxPos) {
+            return trackVelocity(targetVel, dt, minPos, maxPos,
+                    RobotConfig.turretMaxSpeedRadPerSec(),
+                    RobotConfig.TURRET_SPEED_RAMP_SECONDS);
+        }
+
+        public double trackVelocity(double targetVel, double dt,
+                                    double minPos, double maxPos,
+                                    double maxSpeed, double rampSeconds) {
+            double lo = Math.min(minPos, maxPos);
+            double hi = Math.max(minPos, maxPos);
+            double vMax = Math.max(1e-4, maxSpeed);
+            double aMax = vMax / Math.max(0.05, rampSeconds);
+            double safeDt = Maths.clip(dt, 0.0005, 0.25);
+            double vCmd = Maths.clip(Double.isFinite(targetVel) ? targetVel : 0.0, -vMax, vMax);
+            if (!initialized) {
+                reset(Maths.clip(position, lo, hi));
+            }
+
+            double vDes = vCmd;
+            vDes = Math.min(vDes, safeNextBrakingSpeed(Math.max(0.0, hi - position), Math.max(0.0, velocity), aMax, safeDt));
+            vDes = Math.max(vDes, -safeNextBrakingSpeed(Math.max(0.0, position - lo), Math.max(0.0, -velocity), aMax, safeDt));
+
+            double maxDv = aMax * safeDt;
+            double dvReq = vDes - velocity;
+            boolean accelLimited = Math.abs(dvReq) > maxDv + 1e-6;
+            double nextVel = Maths.clip(velocity + Maths.clip(dvReq, -maxDv, maxDv), -vMax, vMax);
+            if (Math.abs(vCmd) < 1e-9 && Math.abs(nextVel) < 1e-6) {
+                nextVel = 0.0;
+            }
+            double nextPos = position + 0.5 * (velocity + nextVel) * safeDt;
+
+            if (nextPos >= hi) {
+                nextPos = hi;
+                if (nextVel > 0.0) nextVel = 0.0;
+            } else if (nextPos <= lo) {
+                nextPos = lo;
+                if (nextVel < 0.0) nextVel = 0.0;
+            }
+
+            position = nextPos;
+            velocity = nextVel;
+            ramping = accelLimited || Math.abs(nextVel) > 1e-4;
+            return position;
+        }
+
+        /**
+         * Exact maximum next velocity u >= 0 such that taking one trapezoidal step
+         * 0.5*(vCurrent + u)*dt and then decelerating at -aMax to 0 stays <= dist.
+         */
+        private static double safeNextBrakingSpeed(double dist, double vCurrent, double aMax, double dt) {
+            if (dist <= 0.0) return 0.0;
+            double stepV = aMax * dt;
+            double rhs = 2.0 * aMax * dist - stepV * vCurrent;
+            if (rhs <= 0.0) return 0.0;
+            return Math.max(0.0, 0.5 * (-stepV + Math.sqrt(stepV * stepV + 4.0 * rhs)));
+        }
     }
 }

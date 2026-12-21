@@ -22,18 +22,22 @@ repositories {
 }
 
 abstract class PackagePedroRoute extends DefaultTask {
+    @Optional
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
     abstract RegularFileProperty getRouteFile()
 
+    @Optional
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
     abstract RegularFileProperty getWaitShootParkRouteFile()
 
+    @Optional
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
     abstract RegularFileProperty getDirectParkFarRouteFile()
 
+    @Optional
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
     abstract RegularFileProperty getDirectParkNearRouteFile()
@@ -58,21 +62,29 @@ abstract class PackagePedroRoute extends DefaultTask {
         def shotModel = shotModelFile
         def assets = assetsDirectory
         fileSystemOperations.sync {
-            from(source) {
-                into('pedro')
-                rename { 'two-group-route.json' }
+            if (source.isPresent() && source.get().asFile.exists()) {
+                from(source) {
+                    into('pedro')
+                    rename { 'two-group-route.json' }
+                }
             }
-            from(waitShootParkSource) {
-                into('pedro')
-                rename { 'wait-shoot-park-route.json' }
+            if (waitShootParkSource.isPresent() && waitShootParkSource.get().asFile.exists()) {
+                from(waitShootParkSource) {
+                    into('pedro')
+                    rename { 'wait-shoot-park-route.json' }
+                }
             }
-            from(directParkFarSource) {
-                into('pedro')
-                rename { 'direct-park-far-route.json' }
+            if (directParkFarSource.isPresent() && directParkFarSource.get().asFile.exists()) {
+                from(directParkFarSource) {
+                    into('pedro')
+                    rename { 'direct-park-far-route.json' }
+                }
             }
-            from(directParkNearSource) {
-                into('pedro')
-                rename { 'direct-park-near-route.json' }
+            if (directParkNearSource.isPresent() && directParkNearSource.get().asFile.exists()) {
+                from(directParkNearSource) {
+                    into('pedro')
+                    rename { 'direct-park-near-route.json' }
+                }
             }
             if (shotModel.isPresent() && shotModel.get().asFile.exists()) {
                 from(shotModel) {
@@ -86,10 +98,22 @@ abstract class PackagePedroRoute extends DefaultTask {
 }
 
 def copyPedroRoute = tasks.register('copyPedroRoute', PackagePedroRoute) {
-    routeFile.set(rootProject.layout.projectDirectory.file('PP/吸两组设三组2T-3.json'))
-    waitShootParkRouteFile.set(rootProject.layout.projectDirectory.file('PP/等待后打预制park.json'))
-    directParkFarRouteFile.set(rootProject.layout.projectDirectory.file('PP/直接停远.json'))
-    directParkNearRouteFile.set(rootProject.layout.projectDirectory.file('PP/直接停近.json'))
+    def bundledRoute = rootProject.layout.projectDirectory.file('PP/吸两组设三组2T-3.json')
+    if (bundledRoute.asFile.exists()) {
+        routeFile.set(bundledRoute)
+    }
+    def bundledWaitShootPark = rootProject.layout.projectDirectory.file('PP/等待后打预制park.json')
+    if (bundledWaitShootPark.asFile.exists()) {
+        waitShootParkRouteFile.set(bundledWaitShootPark)
+    }
+    def bundledDirectParkFar = rootProject.layout.projectDirectory.file('PP/直接停远.json')
+    if (bundledDirectParkFar.asFile.exists()) {
+        directParkFarRouteFile.set(bundledDirectParkFar)
+    }
+    def bundledDirectParkNear = rootProject.layout.projectDirectory.file('PP/直接停近.json')
+    if (bundledDirectParkNear.asFile.exists()) {
+        directParkNearRouteFile.set(bundledDirectParkNear)
+    }
     def bundledShotModel = rootProject.layout.projectDirectory.file('测点/shot_model.json')
     if (bundledShotModel.asFile.exists()) {
         shotModelFile.set(bundledShotModel)

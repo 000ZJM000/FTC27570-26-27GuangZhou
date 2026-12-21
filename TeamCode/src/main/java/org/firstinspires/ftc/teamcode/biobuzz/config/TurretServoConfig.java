@@ -9,12 +9,12 @@ import org.json.JSONObject;
 /**
  * Shared JSON calibration schema for the 4x BYNX ULTRA positional servo turret (ST1..ST4).
  * Mechanical geometry: 180 deg servo stroke x 1:2.7 speed-up = 486 deg full travel, active 420 deg.
- * Center 0.50 corresponds to straight REAR (phi = 0, 正后); CCW/left is positive.
+ * Center 0.50 corresponds to straight FORWARD (phi = 0, 正前); CCW/left is positive.
  */
 public final class TurretServoConfig {
     public static final int COUNT = 4;
-    public static final int VERSION = 4;
-    public static final String KIND = "biobuzz-turret-positional-v4";
+    public static final int VERSION = 5;
+    public static final String KIND = "biobuzz-turret-positional-v5";
 
     public static final class ServoCalib {
         public String name;
@@ -70,10 +70,10 @@ public final class TurretServoConfig {
     public boolean step4Done = false;
     public final ServoCalib[] servos = new ServoCalib[COUNT];
 
-    // 5-point logical synchronized offset u relative to each servo's centerPos (phi = 0 is straight rear 正后).
-    public double uRear = 0.0;
-    public double uFwdLeft = 180.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
-    public double uFwdRight = -180.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
+    // 5-point logical synchronized offset u relative to each servo's centerPos (phi = 0 is straight forward 正前).
+    public double uFront = 0.0;
+    public double uRearLeft = 180.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
+    public double uRearRight = -180.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
     public double uLeftLimit = 210.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
     public double uRightLimit = -210.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
 
@@ -94,9 +94,9 @@ public final class TurretServoConfig {
         c.step2Done = step2Done;
         c.step3Done = step3Done;
         c.step4Done = step4Done;
-        c.uRear = uRear;
-        c.uFwdLeft = uFwdLeft;
-        c.uFwdRight = uFwdRight;
+        c.uFront = uFront;
+        c.uRearLeft = uRearLeft;
+        c.uRearRight = uRearRight;
         c.uLeftLimit = uLeftLimit;
         c.uRightLimit = uRightLimit;
         for (int i = 0; i < COUNT; i++) {
@@ -133,9 +133,9 @@ public final class TurretServoConfig {
                 .put("step2Done", step2Done)
                 .put("step3Done", step3Done)
                 .put("step4Done", step4Done)
-                .put("uRear", uRear)
-                .put("uFwdLeft", uFwdLeft)
-                .put("uFwdRight", uFwdRight)
+                .put("uFront", uFront)
+                .put("uRearLeft", uRearLeft)
+                .put("uRearRight", uRearRight)
                 .put("uLeftLimit", uLeftLimit)
                 .put("uRightLimit", uRightLimit)
                 .put("servos", mArr);
@@ -146,37 +146,36 @@ public final class TurretServoConfig {
         if (doc == null) return cfg;
         int ver = doc.optInt("version", 0);
         String kind = doc.optString("kind");
-        boolean isV4 = ver >= VERSION && KIND.equals(kind);
+        boolean isV5 = ver >= VERSION && KIND.equals(kind);
+        boolean isV4 = ver == 4 && "biobuzz-turret-positional-v4".equals(kind);
         boolean isV3 = ver == 3 && "biobuzz-turret-positional-v3".equals(kind);
         boolean isV2 = ver == 2 && "biobuzz-turret-positional-v2".equals(kind);
-        if (!isV4 && !isV3 && !isV2) return cfg;
+        if (!isV5 && !isV4 && !isV3 && !isV2) return cfg;
 
         cfg.version = VERSION;
-        if (isV4) {
-            cfg.calibrated = doc.optBoolean("calibrated", false);
+        cfg.calibrated = doc.optBoolean("calibrated", false);
+        if (isV5 || isV3) {
             cfg.step2Done = doc.optBoolean("step2Done", cfg.calibrated);
             cfg.step3Done = doc.optBoolean("step3Done", cfg.calibrated);
             cfg.step4Done = doc.optBoolean("step4Done", cfg.calibrated);
-            cfg.uRear = Maths.clip(finiteOr(doc.optDouble("uRear"), cfg.uRear), -0.15, 0.15);
-            cfg.uFwdLeft = Maths.clip(finiteOr(doc.optDouble("uFwdLeft"), cfg.uFwdLeft), 0.10, 0.50);
-            cfg.uFwdRight = Maths.clip(finiteOr(doc.optDouble("uFwdRight"), cfg.uFwdRight), -0.50, -0.10);
-        } else if (isV2) {
-            cfg.calibrated = doc.optBoolean("calibrated", false);
+            cfg.uFront = Maths.clip(finiteOr(doc.optDouble("uFront"), cfg.uFront), -0.15, 0.15);
+            cfg.uRearLeft = Maths.clip(finiteOr(doc.optDouble("uRearLeft"), cfg.uRearLeft), 0.10, 0.50);
+            cfg.uRearRight = Maths.clip(finiteOr(doc.optDouble("uRearRight"), cfg.uRearRight), -0.50, -0.10);
+        } else if (isV4) {
+            // User physically mounted turret center forward during v4 calibration: preserve directly without re-running 01.
+            cfg.step2Done = doc.optBoolean("step2Done", cfg.calibrated);
+            cfg.step3Done = doc.optBoolean("step3Done", cfg.calibrated);
+            cfg.step4Done = doc.optBoolean("step4Done", cfg.calibrated);
+            cfg.uFront = Maths.clip(finiteOr(doc.optDouble("uRear"), cfg.uFront), -0.15, 0.15);
+            cfg.uRearLeft = Maths.clip(finiteOr(doc.optDouble("uFwdLeft"), cfg.uRearLeft), 0.10, 0.50);
+            cfg.uRearRight = Maths.clip(finiteOr(doc.optDouble("uFwdRight"), cfg.uRearRight), -0.50, -0.10);
+        } else {
             cfg.step2Done = true;
             cfg.step3Done = true;
             cfg.step4Done = cfg.calibrated;
-            cfg.uRear = Maths.clip(finiteOr(doc.optDouble("uRear"), cfg.uRear), -0.15, 0.15);
-            cfg.uFwdLeft = Maths.clip(finiteOr(doc.optDouble("uFwdLeft"), cfg.uFwdLeft), 0.10, 0.50);
-            cfg.uFwdRight = Maths.clip(finiteOr(doc.optDouble("uFwdRight"), cfg.uFwdRight), -0.50, -0.10);
-        } else {
-            // Preserve v3 servo centers/polarities, but require Step 4 confirmation after switching center back to rear.
-            cfg.calibrated = false;
-            cfg.step2Done = doc.optBoolean("step2Done", false);
-            cfg.step3Done = doc.optBoolean("step3Done", false);
-            cfg.step4Done = false;
-            cfg.uRear = Maths.clip(finiteOr(doc.optDouble("uFront"), cfg.uRear), -0.15, 0.15);
-            cfg.uFwdLeft = Maths.clip(finiteOr(doc.optDouble("uRearLeft"), cfg.uFwdLeft), 0.10, 0.50);
-            cfg.uFwdRight = Maths.clip(finiteOr(doc.optDouble("uRearRight"), cfg.uFwdRight), -0.50, -0.10);
+            cfg.uFront = Maths.clip(finiteOr(doc.optDouble("uRear"), cfg.uFront), -0.15, 0.15);
+            cfg.uRearLeft = Maths.clip(finiteOr(doc.optDouble("uFwdLeft"), cfg.uRearLeft), 0.10, 0.50);
+            cfg.uRearRight = Maths.clip(finiteOr(doc.optDouble("uFwdRight"), cfg.uRearRight), -0.50, -0.10);
         }
         cfg.uLeftLimit = Maths.clip(finiteOr(doc.optDouble("uLeftLimit"), cfg.uLeftLimit), 0.15, 0.55);
         cfg.uRightLimit = Maths.clip(finiteOr(doc.optDouble("uRightLimit"), cfg.uRightLimit), -0.55, -0.15);
@@ -192,32 +191,32 @@ public final class TurretServoConfig {
     }
 
     public double posPerRadLeft() {
-        return Math.max(1e-4, (uFwdLeft - uRear) / Math.PI);
+        return Math.max(1e-4, (uRearLeft - uFront) / Math.PI);
     }
 
     public double posPerRadRight() {
-        return Math.max(1e-4, (uRear - uFwdRight) / Math.PI);
+        return Math.max(1e-4, (uFront - uRearRight) / Math.PI);
     }
 
     public double phiLeftMaxRad() {
-        return Math.PI + Math.max(0.0, (uLeftLimit - uFwdLeft) / posPerRadLeft());
+        return Math.PI + Math.max(0.0, (uLeftLimit - uRearLeft) / posPerRadLeft());
     }
 
     public double phiRightMinRad() {
-        return -Math.PI - Math.max(0.0, (uFwdRight - uRightLimit) / posPerRadRight());
+        return -Math.PI - Math.max(0.0, (uRearRight - uRightLimit) / posPerRadRight());
     }
 
     public double totalSpanRad() {
         return phiLeftMaxRad() - phiRightMinRad();
     }
 
-    /** Piecewise-linear map from mechanical turret angle phi (rad, 0 = straight rear 正后, CCW+) to logical servo delta u. */
+    /** Piecewise-linear map from mechanical turret angle phi (rad, 0 = straight forward 正前, CCW+) to logical servo delta u. */
     public double phiToLogicalU(double phiRad) {
-        if (!Double.isFinite(phiRad)) return uRear;
+        if (!Double.isFinite(phiRad)) return uFront;
         double clamped = Maths.clip(phiRad, phiRightMinRad(), phiLeftMaxRad());
         double u = clamped >= 0.0
-                ? uRear + clamped * posPerRadLeft()
-                : uRear + clamped * posPerRadRight();
+                ? uFront + clamped * posPerRadLeft()
+                : uFront + clamped * posPerRadRight();
         return Maths.clip(u, uRightLimit, uLeftLimit);
     }
 
@@ -225,9 +224,9 @@ public final class TurretServoConfig {
     public double logicalUToPhi(double u) {
         if (!Double.isFinite(u)) return 0.0;
         double clamped = Maths.clip(u, uRightLimit, uLeftLimit);
-        double phi = clamped >= uRear
-                ? (clamped - uRear) / posPerRadLeft()
-                : (clamped - uRear) / posPerRadRight();
+        double phi = clamped >= uFront
+                ? (clamped - uFront) / posPerRadLeft()
+                : (clamped - uFront) / posPerRadRight();
         return Maths.clip(phi, phiRightMinRad(), phiLeftMaxRad());
     }
 
@@ -266,11 +265,11 @@ public final class TurretServoConfig {
     }
 
     public boolean landmarksValid() {
-        return Maths.finite(uRear, uFwdLeft, uFwdRight, uLeftLimit, uRightLimit)
-                && uRightLimit < uFwdRight - 0.005
-                && uFwdRight < uRear - 0.12
-                && uRear < uFwdLeft - 0.12
-                && uFwdLeft < uLeftLimit - 0.005;
+        return Maths.finite(uFront, uRearLeft, uRearRight, uLeftLimit, uRightLimit)
+                && uRightLimit < uRearRight - 0.005
+                && uRearRight < uFront - 0.12
+                && uFront < uRearLeft - 0.12
+                && uRearLeft < uLeftLimit - 0.005;
     }
 
     public boolean isValid() {

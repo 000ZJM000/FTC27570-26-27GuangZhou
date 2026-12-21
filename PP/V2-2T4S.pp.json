@@ -1,91 +1,17 @@
 {
   "version": "2.0.0",
-  "timestamp": "2026-11-28T04:08:28.644Z",
+  "timestamp": "2026-12-21T13:01:08.427Z",
   "startPoint": {
-    "x": 31.155529695398666,
-    "y": 8.50444863059304,
+    "x": 56.25223586138557,
+    "y": 7.117197577328607,
     "locked": false,
     "headingDeg": 90
   },
   "lines": [
     {
-      "id": "line-mwud6q86-7pbk9q",
-      "color": "#e15759",
-      "name": "等待",
-      "locked": false,
-      "waitBeforeMs": 0,
-      "waitAfterMs": 2000,
-      "waitBeforeName": "",
-      "waitAfterName": "",
-      "kind": "atomic",
-      "endPoint": {
-        "x": 30.94275866694903,
-        "y": 8.339295425326476
-      },
-      "controlPoints": [],
-      "heading": {
-        "type": "linear",
-        "reverse": true,
-        "degrees": 180,
-        "startDeg": 180,
-        "endDeg": 180,
-        "piecewiseHeading": {
-          "segments": [
-            {
-              "startProgress": 0,
-              "endProgress": 1,
-              "interpolationType": "linear",
-              "reversed": false,
-              "parameters": {
-                "startDeg": 0,
-                "endDeg": 0
-              }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "id": "line-mwucti1y-icnhzj",
+      "id": "line-mxuvfnff-0ug35k",
       "color": "#ffc516",
-      "name": "先射再动-往前吸预制",
-      "locked": false,
-      "waitBeforeMs": 0,
-      "waitAfterMs": 2000,
-      "waitBeforeName": "",
-      "waitAfterName": "",
-      "kind": "atomic",
-      "endPoint": {
-        "x": 9.21166788192994,
-        "y": 8.507122427384486
-      },
-      "controlPoints": [],
-      "heading": {
-        "type": "linear",
-        "startDeg": 180,
-        "endDeg": 180,
-        "degrees": 0,
-        "reverse": false,
-        "piecewiseHeading": {
-          "segments": [
-            {
-              "startProgress": 0,
-              "endProgress": 1,
-              "interpolationType": "linear",
-              "reversed": false,
-              "parameters": {
-                "startDeg": 0,
-                "endDeg": 0
-              }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "id": "line-mwucvkfi-sx6uqk",
-      "color": "#9c755f",
-      "name": "抵达后射-准备取花",
+      "name": "射完吸花园",
       "locked": false,
       "waitBeforeMs": 0,
       "waitAfterMs": 0,
@@ -93,32 +19,68 @@
       "waitAfterName": "",
       "kind": "atomic",
       "endPoint": {
-        "x": 33.72339742123147,
-        "y": 98.67256985472869
+        "x": 20.561952580742663,
+        "y": 7.119871374120056
+      },
+      "controlPoints": [],
+      "heading": {
+        "type": "linear",
+        "startDeg": 180,
+        "endDeg": 180
+      }
+    },
+    {
+      "id": "line-mxuvon46-nt4oie",
+      "color": "#4e79a7",
+      "name": "第2组前往",
+      "locked": false,
+      "waitBeforeMs": 0,
+      "waitAfterMs": 0,
+      "waitBeforeName": "",
+      "waitAfterName": "",
+      "kind": "atomic",
+      "endPoint": {
+        "x": 58.05126827140057,
+        "y": 129.46682391823157
       },
       "controlPoints": [
         {
-          "x": 33.29478546644707,
-          "y": 8.859115475137674
+          "x": 46.438487151880494,
+          "y": 43.020609984591445
+        },
+        {
+          "x": 14.113775925834794,
+          "y": 109.415970667848
         }
       ],
       "heading": {
-        "type": "linear",
+        "type": "piecewise",
         "reverse": true,
-        "degrees": 0,
-        "startDeg": 180,
-        "endDeg": 90,
+        "degrees": 90,
+        "startDeg": 0,
+        "endDeg": 0,
         "piecewiseHeading": {
           "segments": [
             {
               "startProgress": 0,
+              "endProgress": 0.2,
+              "interpolationType": "linear",
+              "reversed": false,
+              "continueFromPrevious": false,
+              "parameters": {
+                "startDeg": 180,
+                "endDeg": 180
+              }
+            },
+            {
+              "startProgress": 0.2,
               "endProgress": 1,
               "interpolationType": "linear",
               "reversed": false,
               "continueFromPrevious": false,
               "parameters": {
-                "startDeg": 0,
-                "endDeg": 0
+                "startDeg": 180,
+                "endDeg": 90
               }
             }
           ]
@@ -126,23 +88,27 @@
       }
     },
     {
-      "id": "line-mwwe5318-1q0hgb",
-      "color": "#76b7b2",
-      "name": "",
+      "id": "line-mxuvskk1-tmpw6j",
+      "color": "#4e79a7",
+      "name": "吸花-1直接射",
       "locked": false,
       "waitBeforeMs": 0,
-      "waitAfterMs": 2000,
+      "waitAfterMs": 0,
       "waitBeforeName": "",
       "waitAfterName": "",
       "kind": "atomic",
       "endPoint": {
-        "x": 60.922638040017866,
-        "y": 128.6881130934662
+        "x": 46.8268864266701,
+        "y": 124.01476254577808
       },
       "controlPoints": [
         {
-          "x": 57.84976357098366,
-          "y": 109.42750057668815
+          "x": 58.1180336631562,
+          "y": 113.61829726452152
+        },
+        {
+          "x": 44.341719156609365,
+          "y": 107.70852983159001
         }
       ],
       "heading": {
@@ -168,46 +134,9 @@
       }
     },
     {
-      "id": "line-mwupin1n-2ztqxj",
-      "color": "#59a14f",
-      "name": "",
-      "locked": false,
-      "waitBeforeMs": 0,
-      "waitAfterMs": 0,
-      "waitBeforeName": "",
-      "waitAfterName": "",
-      "kind": "atomic",
-      "endPoint": {
-        "x": 46.94814752219868,
-        "y": 110.04217305673771
-      },
-      "controlPoints": [],
-      "heading": {
-        "type": "linear",
-        "reverse": true,
-        "degrees": 0,
-        "startDeg": 90,
-        "endDeg": 90,
-        "piecewiseHeading": {
-          "segments": [
-            {
-              "startProgress": 0,
-              "endProgress": 1,
-              "interpolationType": "linear",
-              "reversed": false,
-              "parameters": {
-                "startDeg": 0,
-                "endDeg": 0
-              }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "id": "line-mwucywzs-hy6551",
+      "id": "line-mxuvtmjb-tdz95x",
       "color": "#f28e2b",
-      "name": "取花-1",
+      "name": "吸花-2前往",
       "locked": false,
       "waitBeforeMs": 0,
       "waitAfterMs": 0,
@@ -215,87 +144,21 @@
       "waitAfterName": "",
       "kind": "atomic",
       "endPoint": {
-        "x": 46.42890342021734,
-        "y": 123.81684386492324
-      },
-      "controlPoints": [],
-      "heading": {
-        "type": "linear",
-        "reverse": true,
-        "degrees": 0,
-        "startDeg": 90,
-        "endDeg": 90,
-        "piecewiseHeading": {
-          "segments": [
-            {
-              "startProgress": 0,
-              "endProgress": 1,
-              "interpolationType": "linear",
-              "reversed": false,
-              "parameters": {
-                "startDeg": 0,
-                "endDeg": 0
-              }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "id": "line-mwuczk79-wlvdio",
-      "color": "#e15759",
-      "name": "取花-2",
-      "locked": false,
-      "waitBeforeMs": 0,
-      "waitAfterMs": 0,
-      "waitBeforeName": "",
-      "waitAfterName": "",
-      "kind": "atomic",
-      "endPoint": {
-        "x": 46.30619624926622,
-        "y": 109.15426545792185
-      },
-      "controlPoints": [],
-      "heading": {
-        "type": "linear",
-        "reverse": true,
-        "degrees": 0,
-        "startDeg": 90,
-        "endDeg": 90,
-        "piecewiseHeading": {
-          "segments": [
-            {
-              "startProgress": 0,
-              "endProgress": 1,
-              "interpolationType": "linear",
-              "reversed": false,
-              "parameters": {
-                "startDeg": 0,
-                "endDeg": 0
-              }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "id": "line-mwucznuv-jt52p1",
-      "color": "#b07aa1",
-      "name": "取花-4",
-      "locked": false,
-      "waitBeforeMs": 0,
-      "waitAfterMs": 2000,
-      "waitBeforeName": "",
-      "waitAfterName": "",
-      "kind": "atomic",
-      "endPoint": {
-        "x": 60.88212400422943,
-        "y": 128.75683032351776
+        "x": 19.923564334302785,
+        "y": 46.91627732360393
       },
       "controlPoints": [
         {
-          "x": 62.718092801386845,
-          "y": 110.84718461479433
+          "x": 47.51010544723114,
+          "y": 103.4253725945502
+        },
+        {
+          "x": 21.339126355302877,
+          "y": 120.89665798265867
+        },
+        {
+          "x": 44.57214841965418,
+          "y": 42.88293223933616
         }
       ],
       "heading": {
@@ -303,7 +166,7 @@
         "reverse": true,
         "degrees": 0,
         "startDeg": 90,
-        "endDeg": 90,
+        "endDeg": 180,
         "piecewiseHeading": {
           "segments": [
             {
@@ -321,9 +184,9 @@
       }
     },
     {
-      "id": "line-mwud0vnq-7293uc",
+      "id": "line-mxuvvamw-vpqm5s",
       "color": "#59a14f",
-      "name": "停靠",
+      "name": "第二组前往",
       "locked": false,
       "waitBeforeMs": 0,
       "waitAfterMs": 0,
@@ -331,21 +194,29 @@
       "waitAfterName": "",
       "kind": "atomic",
       "endPoint": {
-        "x": 10.024426542143159,
-        "y": 122.27445173353789
+        "x": 58.05673920373711,
+        "y": 128.84064183898272
       },
       "controlPoints": [
         {
-          "x": 34.53024605784641,
-          "y": 120.90173735121842
+          "x": 34.53037439759289,
+          "y": 42.34505007376323
+        },
+        {
+          "x": 30.044913586264244,
+          "y": 64.99714919332831
+        },
+        {
+          "x": 30.195048414602102,
+          "y": 122.76319901296009
         }
       ],
       "heading": {
         "type": "linear",
         "reverse": true,
         "degrees": 0,
-        "startDeg": 90,
-        "endDeg": 90,
+        "startDeg": 180,
+        "endDeg": 180,
         "piecewiseHeading": {
           "segments": [
             {
@@ -355,6 +226,60 @@
               "reversed": false,
               "parameters": {
                 "startDeg": 0,
+                "endDeg": 0
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "line-mxuvwthb-8ik983",
+      "color": "#9c755f",
+      "name": "park",
+      "locked": false,
+      "waitBeforeMs": 0,
+      "waitAfterMs": 0,
+      "waitBeforeName": "",
+      "waitAfterName": "",
+      "kind": "atomic",
+      "endPoint": {
+        "x": 8.4085269138691,
+        "y": 123.59709239377838
+      },
+      "controlPoints": [
+        {
+          "x": 8.837489535734807,
+          "y": 129.90223117615608
+        }
+      ],
+      "heading": {
+        "type": "piecewise",
+        "reverse": true,
+        "degrees": 180,
+        "startDeg": 180,
+        "endDeg": 0,
+        "piecewiseHeading": {
+          "segments": [
+            {
+              "startProgress": 0,
+              "endProgress": 0.2,
+              "interpolationType": "linear",
+              "reversed": false,
+              "continueFromPrevious": false,
+              "parameters": {
+                "startDeg": 180,
+                "endDeg": 180
+              }
+            },
+            {
+              "startProgress": 0.2,
+              "endProgress": 1,
+              "interpolationType": "linear",
+              "reversed": false,
+              "continueFromPrevious": false,
+              "parameters": {
+                "startDeg": 180,
                 "endDeg": 0
               }
             }
@@ -528,39 +453,27 @@
   "sequence": [
     {
       "kind": "path",
-      "lineId": "line-mwud6q86-7pbk9q"
+      "lineId": "line-mxuvfnff-0ug35k"
     },
     {
       "kind": "path",
-      "lineId": "line-mwucti1y-icnhzj"
+      "lineId": "line-mxuvon46-nt4oie"
     },
     {
       "kind": "path",
-      "lineId": "line-mwucvkfi-sx6uqk"
+      "lineId": "line-mxuvskk1-tmpw6j"
     },
     {
       "kind": "path",
-      "lineId": "line-mwwe5318-1q0hgb"
+      "lineId": "line-mxuvtmjb-tdz95x"
     },
     {
       "kind": "path",
-      "lineId": "line-mwupin1n-2ztqxj"
+      "lineId": "line-mxuvvamw-vpqm5s"
     },
     {
       "kind": "path",
-      "lineId": "line-mwucywzs-hy6551"
-    },
-    {
-      "kind": "path",
-      "lineId": "line-mwuczk79-wlvdio"
-    },
-    {
-      "kind": "path",
-      "lineId": "line-mwucznuv-jt52p1"
-    },
-    {
-      "kind": "path",
-      "lineId": "line-mwud0vnq-7293uc"
+      "lineId": "line-mxuvwthb-8ik983"
     }
   ],
   "fieldPoints": [],
@@ -569,9 +482,11 @@
     "strafeVelocity": 65,
     "aVelocity": 3.141592653589793,
     "kFriction": 0.1,
-    "rLength": 17.34,
-    "rWidth": 17.26,
-    "safetyMargin": 1,
+    "rLength": 17.441,
+    "rWidth": 14.016,
+    "drivetrainOffsetX": -0.65,
+    "drivetrainOffsetY": 0,
+    "safetyMargin": 0,
     "maxAcceleration": 50,
     "maxDeceleration": 50
   },

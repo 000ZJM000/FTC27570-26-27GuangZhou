@@ -9,6 +9,7 @@ import com.pedropathing.revhub.drivetrains.Mecanum;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.biobuzz.config.CalibrationStore;
@@ -115,6 +116,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 localizer.sample();
                 if (!initAnchored) initAnchored = PedroPinpointLocalizer.anchorRouteStart(pinpoint, route.start);
                 telemetry.addData("Pinpoint", pinpoint.status);
+                telemetry.addData("Hub IMU 备援", pinpoint.hubImuSummary());
                 telemetry.addData("Pedro 参数来源", tuning != null ? "本机 AutoTune"
                         : store.hasJsonFile(PedroTuningResult.FILE_NAME) ? "AutoTune 文件无效，使用 RobotConfig" : "RobotConfig 默认值");
                 if (tuning != null) {
@@ -186,6 +188,9 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                         Math.toDegrees(pinpoint.heading));
             }
             telemetry.addData("Pinpoint", pinpoint.status);
+            if (pinpoint.usingHubImu || pinpoint.hubFallbackEvents > 0 || pinpoint.hubImuMismatch()) {
+                telemetry.addData("Hub IMU 备援", pinpoint.hubImuSummary());
+            }
             telemetry.addData("自动接续", RobotStateStorage.hasAutoPose() && RobotStateStorage.hasTurretPhi()
                     ? "已保存位姿与云台角度，可直接进手动" : "接续数据不完整");
             telemetry.addLine(status);
@@ -715,8 +720,14 @@ public class BioBuzzPedroAuto extends LinearOpMode {
 
         private void initializeServo(HardwareMap map, String name, double position) {
             Servo servo = map.tryGet(Servo.class, name);
-            if (servo != null) servo.setPosition(position);
-            else telemetry.log().add("未配置舵机 %s", name);
+            if (servo != null) {
+                servo.setPosition(position);
+                if (servo instanceof PwmControl) {
+                    ((PwmControl) servo).setPwmEnable();
+                }
+            } else {
+                telemetry.log().add("未配置舵机 %s", name);
+            }
         }
 
         private <T> T optional(String name, Supplier<T> factory) {

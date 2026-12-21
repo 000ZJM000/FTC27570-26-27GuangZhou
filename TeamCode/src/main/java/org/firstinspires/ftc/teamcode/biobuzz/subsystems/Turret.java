@@ -9,11 +9,12 @@ import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 import org.firstinspires.ftc.teamcode.biobuzz.localization.PinpointPose;
 import org.firstinspires.ftc.teamcode.biobuzz.subsystems.TurretModels.NonlinearJumpRamp;
 import org.firstinspires.ftc.teamcode.biobuzz.subsystems.TurretModels.Range420;
+import org.firstinspires.ftc.teamcode.biobuzz.subsystems.TurretModels.VelocityRampLimiter;
 
 /**
  * Pure direct-position 4x BYNX ULTRA servo turret controller (ST1..ST4).
- * Covers a rear-centered 420-degree active travel with overlap hysteresis, 360-degree unwrap,
- * forced 0.20s C1 nonlinear position-jump ramping, and zero external turret sensors or PID loops.
+ * Covers a forward-centered 420-degree active travel with overlap hysteresis, 360-degree unwrap,
+ * 80% max speed cap, and 0.30s acceleration/braking/reversal velocity ramping.
  */
 public final class Turret {
     private enum ControlMode { IDLE, AIM, LOCK_FORWARD, DIRECT }
@@ -21,21 +22,22 @@ public final class Turret {
     private final TurretServoConfig servoConfig;
     private final TurretServoDrive drive;
     private final Range420 range;
-    private final NonlinearJumpRamp jumpRamp = new NonlinearJumpRamp();
+    private final VelocityRampLimiter motionLimiter = new VelocityRampLimiter();
     private final double minPhi, maxPhi;
 
     private boolean engaged;
     private boolean freewheeling;
     private boolean fieldTracking;
+    private boolean rewindBoost;
     private ControlMode controlMode = ControlMode.IDLE;
     private int trackedGoal;
     private double worldBearing = Double.NaN;
     private double localHold = Double.NaN;
-    private double lockedForwardPhi = Math.PI;
+    private double lockedForwardPhi = 0.0;
     private double settleRemainingSec;
     private double stillSeconds;
 
-    /** Current ramped mechanical angle phi (rad, 0 = straight rear 正后, CCW positive). */
+    /** Current ramped mechanical angle phi (rad, 0 = straight forward 正前, CCW positive). */
     public double angle;
     /** Raw un-ramped desired mechanical angle phi (rad). */
     public double target;
@@ -72,13 +74,14 @@ public final class Turret {
     public double minPhiRad() { return minPhi; }
     public double maxPhiRad() { return maxPhi; }
     public double span() { return servoConfig.totalSpanRad(); }
-    public double boreRelative() { return Maths.wrap(angle + Math.PI); }
+    public double boreRelative() { return Maths.wrap(angle); }
     public double nearestForwardPhi() { return range.nearestForward(angle); }
     public boolean motorResponding() { return drive.responding(); }
     public boolean ready() { return calibrated() && engaged && motorResponding(); }
     public boolean isFreewheeling() { return freewheeling; }
-    public boolean isRamping() { return jumpRamp.isActive(); }
-    public double rampedTarget() { return jumpRamp.rampedTarget(); }
+    public boolean isRamping() { return motionLimiter.isRamping(); }
+    public boolean isMoving() { return motionLimiter.isMoving(); }
+    public double rampedTarget() { return motionLimiter.position(); }
     public boolean rewinding() { return range.rewinding; }
     public boolean targetReachable() { return range.reachable; }
     public double lastLogicalU() { return drive.lastLogicalU(); }
@@ -98,7 +101,8 @@ public final class Turret {
         freewheeling = false;
         controlMode = ControlMode.IDLE;
         range.reset();
-        jumpRamp.reset();
+        motionLimiter.reset(angle);
+        rewindBoost = false;
         stillSeconds = 0.0;
         settleRemainingSec = RobotConfig.TURRET_SETTLE_SECONDS;
         drive.enableAllAtLogicalU(servoConfig.phiToLogicalU(angle));
@@ -109,7 +113,8 @@ public final class Turret {
         freewheeling = free;
         controlMode = ControlMode.IDLE;
         range.reset();
-        jumpRamp.reset();
+        motionLimiter.reset(angle);
+        rewindBoost = false;
         speed = 0.0;
         stillSeconds = 0.0;
         if (free) {
@@ -132,7 +137,6 @@ public final class Turret {
         if (!engaged) engageAt(angle);
         if (controlMode != ControlMode.LOCK_FORWARD) {
             lockedForwardPhi = range.nearestForward(angle);
-            jumpRamp.trigger(angle, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
             controlMode = ControlMode.LOCK_FORWARD;
         }
         fieldTracking = false;
@@ -146,11 +150,11 @@ public final class Turret {
     }
 
     public boolean atForwardZero() {
-        return ready() && !jumpRamp.isActive() && settleRemainingSec <= 0.0
+        return ready() && !motionLimiter.isRamping() && settleRemainingSec <= 0.0
                 && Math.abs(boreRelative()) <= RobotConfig.SHOT_AIM_TOLERANCE;
     }
 
-    /** Field-centric aiming with overlap hysteresis, 360-deg unwrap, and forced 0.2s jump ramp. */
+    /** Field-centric aiming with overlap hysteresis, 360-deg unwrap, 80% speed cap, and 0.30s velocity ramp. */
     public void aim(PinpointPose pose, int goalNumber, double bearing, double lineRate,
                     double yawTrim, double stick, double dt) {
         if (!calibrated()) {
@@ -159,7 +163,6 @@ public final class Turret {
         }
         if (!engaged) engageAt(angle);
         if (controlMode != ControlMode.AIM) {
-            jumpRamp.trigger(angle, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
             range.reset();
             controlMode = ControlMode.AIM;
         }
@@ -168,7 +171,6 @@ public final class Turret {
             if (!Double.isFinite(localHold)) {
                 localHold = Maths.clip(angle, minPhi, maxPhi);
                 range.reset();
-                jumpRamp.trigger(angle, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
             }
             target = localHold;
             worldError = 0.0;
@@ -180,7 +182,6 @@ public final class Turret {
         if (!Double.isFinite(worldBearing)) worldBearing = actualBearing - yawTrim;
         if (goalNumber != 0 && trackedGoal != goalNumber) {
             trackedGoal = goalNumber;
-            jumpRamp.trigger(angle, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
         }
         if (goalNumber != 0) worldBearing = Maths.wrap(bearing);
 
@@ -191,12 +192,9 @@ public final class Turret {
         double desiredBore = Maths.wrap(worldBearing + yawTrim - pose.heading + lead);
 
         target = range.target(desiredBore, angle);
-        if (range.unwrapped) {
-            jumpRamp.trigger(angle, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
-        }
         worldError = Maths.wrap(worldBearing + yawTrim - actualBearing);
         commandPhi(target, range.reachable ? relativeRate : 0.0, dt);
-        if (range.rewinding && !jumpRamp.isActive() && settleRemainingSec <= 0.0) {
+        if (range.rewinding && !motionLimiter.isRamping() && settleRemainingSec <= 0.0) {
             range.finishRewind();
         }
     }
@@ -215,38 +213,73 @@ public final class Turret {
         commandPhi(clamped, 0.0, dt);
     }
 
-    /** Smooth incremental manual slew (used by 06 right-stick steering without triggering jump ramp). */
+    /** Velocity-limited manual slew (used by 06 right-stick steering with 80% cap & 0.30s accel/reversal ramp). */
     public void slewBy(double deltaPhiRad, double dt) {
         if (!calibrated() || !Double.isFinite(deltaPhiRad)) return;
         if (!engaged) engageAt(angle);
         controlMode = ControlMode.DIRECT;
         fieldTracking = false;
+        freewheeling = false;
         double safeDt = Maths.clip(dt, 0.001, 0.25);
-        double next = Maths.clip(angle + deltaPhiRad, minPhi, maxPhi);
-        target = next;
-        commandPhi(next, (next - angle) / safeDt, safeDt);
+        double desiredVel = deltaPhiRad / safeDt;
+        rewindBoost = false;
+        motionLimiter.trackVelocity(desiredVel, safeDt, minPhi, maxPhi);
+        angle = motionLimiter.position();
+        target = angle;
+        speed = motionLimiter.velocity();
+        stillSeconds = 0.0;
+        settleRemainingSec = RobotConfig.TURRET_SETTLE_SECONDS;
+        drive.writeSynchronized(servoConfig.phiToLogicalU(angle));
+    }
+
+    /** Smoothly brakes current turret velocity down to 0 along the 0.30s deceleration ramp. */
+    public void brake(double dt) {
+        if (!calibrated()) {
+            stop();
+            return;
+        }
+        if (!engaged) return;
+        controlMode = ControlMode.DIRECT;
+        fieldTracking = false;
+        freewheeling = false;
+        double safeDt = Maths.clip(dt, 0.001, 0.25);
+        boolean wasMoving = motionLimiter.isMoving();
+        rewindBoost = false;
+        motionLimiter.trackVelocity(0.0, safeDt, minPhi, maxPhi);
+        angle = motionLimiter.position();
+        target = angle;
+        speed = motionLimiter.velocity();
+        if (wasMoving || motionLimiter.isMoving() || motionLimiter.isRamping()) {
+            stillSeconds = 0.0;
+            settleRemainingSec = Math.max(settleRemainingSec, RobotConfig.TURRET_SETTLE_SECONDS);
+        } else {
+            settleRemainingSec = Math.max(0.0, settleRemainingSec - safeDt);
+            stillSeconds += safeDt;
+        }
+        drive.writeSynchronized(servoConfig.phiToLogicalU(angle));
     }
 
     private void commandPhi(double rawTargetPhi, double rawRate, double dt) {
         double safeDt = Maths.clip(dt, 0.001, 0.25);
         freewheeling = false;
-        boolean wasRamping = jumpRamp.isActive();
-        jumpRamp.update(rawTargetPhi, rawRate, angle, safeDt);
-        if (jumpRamp.justStarted()) {
-            double jumpDist = Math.abs(rawTargetPhi - jumpRamp.startAngle());
-            double physTime = jumpDist / Math.toRadians(Math.max(120.0, RobotConfig.TURRET_SETTLE_DEG_PER_SEC));
-            double settleAfterRamp = Math.max(RobotConfig.TURRET_SETTLE_SECONDS,
-                    physTime - jumpRamp.durationSeconds() + 0.04);
-            settleRemainingSec = Math.max(settleRemainingSec, settleAfterRamp);
+        boolean wasRamping = motionLimiter.isRamping();
+        if (range.rewinding || Math.abs(rawTargetPhi - angle) > Math.PI) {
+            rewindBoost = true;
         }
-        double prevAngle = angle;
-        angle = Maths.clip(jumpRamp.rampedTarget(), minPhi, maxPhi);
-        speed = (angle - prevAngle) / safeDt;
+        double maxSpeed = rewindBoost
+                ? RobotConfig.turretRewindMaxSpeedRadPerSec()
+                : RobotConfig.turretMaxSpeedRadPerSec();
+        motionLimiter.trackPosition(rawTargetPhi, rawRate, safeDt, minPhi, maxPhi,
+                maxSpeed, RobotConfig.TURRET_SPEED_RAMP_SECONDS);
+        angle = motionLimiter.position();
+        speed = motionLimiter.velocity();
         // The frame in which the ramp finishes still belongs to the commanded motion.
-        if (wasRamping || jumpRamp.isActive() || jumpRamp.justStarted()) {
+        if (wasRamping || motionLimiter.isRamping()) {
+            settleRemainingSec = Math.max(settleRemainingSec, RobotConfig.TURRET_SETTLE_SECONDS);
             stillSeconds = 0.0;
         } else {
             settleRemainingSec = Math.max(0.0, settleRemainingSec - safeDt);
+            if (settleRemainingSec <= 0.0) rewindBoost = false;
             if (Math.abs(speed) <= RobotConfig.SHOT_TURRET_STILL_RATE) stillSeconds += safeDt;
             else stillSeconds = 0.0;
         }
@@ -259,12 +292,12 @@ public final class Turret {
 
     public boolean aimReady(double tolerance) {
         return ready() && fieldTracking && range.reachable && !range.rewinding
-                && !jumpRamp.isActive() && settleRemainingSec <= 0.0
+                && !motionLimiter.isRamping() && settleRemainingSec <= 0.0
                 && Math.abs(worldError) <= tolerance;
     }
 
     public boolean stableForShot() {
-        return ready() && !jumpRamp.isActive() && settleRemainingSec <= 0.0
+        return ready() && !motionLimiter.isRamping() && settleRemainingSec <= 0.0
                 && stillSeconds >= RobotConfig.SHOT_TURRET_STILL_SECONDS;
     }
 
@@ -282,7 +315,8 @@ public final class Turret {
         trackedGoal = 0;
         controlMode = ControlMode.IDLE;
         range.reset();
-        jumpRamp.reset();
+        motionLimiter.reset(angle);
+        rewindBoost = false;
         stillSeconds = 0.0;
     }
 }

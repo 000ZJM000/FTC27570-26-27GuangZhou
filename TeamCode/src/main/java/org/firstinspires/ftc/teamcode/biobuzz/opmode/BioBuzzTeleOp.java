@@ -6,6 +6,9 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.OpModeManager;
 import com.qualcomm.robotcore.eventloop.opmode.OpModeRegistrar;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.PwmControl;
+import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.RobotLog;
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.robotcore.internal.opmode.OpModeMeta;
@@ -72,6 +75,8 @@ public final class BioBuzzTeleOp extends LinearOpMode {
         boolean startedTeleOp = false;
         try (ControlLoop loop = new ControlLoop(hardwareMap)) {
             telemetry.setDisplayFormat(Telemetry.DisplayFormat.HTML);
+            if (shooter != null) shooter.feed(false);
+            else closeBlockerServo(hardwareMap);
             double initPhi = RobotStateStorage.hasTurretPhi() ? RobotStateStorage.turretLastPhiRad : 0.0;
             if (turret != null && turret.calibrated()) {
                 turret.engageAt(initPhi);
@@ -114,6 +119,10 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                             -pose.left / RobotConfig.TILE_MM, pose.forward / RobotConfig.TILE_MM, Math.toDegrees(pose.heading));
                 }
                 telemetry.addData("Pinpoint", pose.status);
+                telemetry.addData("Hub IMU 备援", pose.hubImuSummary());
+                if (pose.hubImuMismatch()) {
+                    telemetry.addLine("<font color='#ff9933'>Hub IMU 朝向与 Pinpoint 不一致，请调整 RobotConfig.HUB_IMU_LOGO_DIR / HUB_IMU_USB_DIR</font>");
+                }
                 if (taskServos != null) telemetry.addData("FR / FL", taskServos.status());
                 if (intake != null && !intake.hasRoller()) telemetry.addData("供弹滚筒 m-6", "未配置");
                 if (!lights.configured()) telemetry.addData("尾灯", "未配置 LED");
@@ -150,6 +159,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
             loop.beginFrame();
             if (taskServos != null) taskServos.moveToHome();
             if (shooter != null) shooter.feed(false);
+            else closeBlockerServo(hardwareMap);
             if (turret != null && turret.calibrated()) {
                 double startPhi = RobotStateStorage.hasTurretPhi() ? RobotStateStorage.turretLastPhiRad : 0.0;
                 turret.engageAt(startPhi);
@@ -457,6 +467,12 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                     telemetry.addData("右 / 前 / 车头", "%.2f / %.2f 格 / %+.1f°", -pose.left / RobotConfig.TILE_MM,
                             pose.forward / RobotConfig.TILE_MM, Math.toDegrees(pose.heading));
                     telemetry.addData("Pinpoint", pose.status);
+                    if (pose.usingHubImu || pose.hubFallbackEvents > 0 || pose.hubImuMismatch() || gamepad1.back) {
+                        telemetry.addData("Hub IMU 备援", pose.hubImuSummary());
+                    }
+                    if (pose.hubImuMismatch()) {
+                        telemetry.addLine("<font color='#ff9933'>Hub IMU 朝向与 Pinpoint 不一致，请调整 RobotConfig.HUB_IMU_LOGO_DIR / HUB_IMU_USB_DIR</font>");
+                    }
                     if (turretLockedZero) {
                         telemetry.addData("目标", "副手 A 锁死正前零位（再按 A 恢复自瞄）");
                     } else if (!automatic) {
@@ -490,7 +506,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                                 : !turret.calibrated() ? "先运行 01 零点校准"
                                 : !turret.ready() ? "舵机通信恢复中"
                                 : !field ? "等待 Pinpoint 航向"
-                                : turret.isRamping() ? "0.2s 位置斜坡过渡"
+                                : turret.isRamping() ? String.format("%.2fs 速度斜坡过渡", RobotConfig.TURRET_SPEED_RAMP_SECONDS)
                                 : !turret.targetReachable() ? "目标超出行程"
                                 : String.format("发射朝向 %+.1f°", Math.toDegrees(Maths.wrap(pose.heading + turret.boreRelative())));
                         telemetry.addData("云台", tStatus);
@@ -570,6 +586,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
         packet.put("rpm_lock", rpmLock ? 1 : 0);
         if (pose != null) {
             packet.put("heading_deg", Math.toDegrees(pose.heading));
+            packet.put("using_hub_imu", pose.usingHubImu ? 1 : 0);
         }
         if (turret != null) {
             packet.put("turret_phi_deg", Math.toDegrees(turret.angle));
@@ -591,14 +608,26 @@ public final class BioBuzzTeleOp extends LinearOpMode {
     private static void logPose(PinpointPose pose, Turret turret, boolean idle, boolean rt, boolean firing,
                                 double yawTrim) {
         RobotLog.ii("BioBuzzPose",
-                "RT=%b SB=%b idle=%b status=%s rawYaw=%+.2f gyro=%+.2f controlYaw=%+.2f "
+                "RT=%b SB=%b idle=%b status=%s imuSrc=%s hubYaw=%+.2f hubFallbacks=%d "
+                        + "rawYaw=%+.2f gyro=%+.2f controlYaw=%+.2f "
                         + "pods=%d/%d xy=%.1f/%.1f turretPhi=%+.2f target=%+.2f turretReady=%b yawTrim=%+.1f",
-                rt, firing, idle, pose.status, Math.toDegrees(pose.observedYaw()),
+                rt, firing, idle, pose.status, pose.imuSource(), Math.toDegrees(pose.hubHeading()),
+                pose.hubFallbackEvents, Math.toDegrees(pose.observedYaw()),
                 Math.toDegrees(pose.observedYawRate()), Math.toDegrees(pose.heading), pose.encoderX(), pose.encoderY(),
                 pose.forward, pose.left, turret == null ? Double.NaN : Math.toDegrees(turret.angle),
                 turret == null ? Double.NaN : Math.toDegrees(turret.target),
                 turret != null && turret.ready(),
                 Math.toDegrees(yawTrim));
+    }
+
+    private static void closeBlockerServo(HardwareMap map) {
+        Servo blocker = map.tryGet(Servo.class, RobotConfig.BLOCKER_SERVO);
+        if (blocker != null) {
+            blocker.setPosition(RobotConfig.SB_IDLE);
+            if (blocker instanceof PwmControl) {
+                ((PwmControl) blocker).setPwmEnable();
+            }
+        }
     }
 
     private static RearStatusLed.State rearState(boolean fault, boolean reverse, boolean noFire,

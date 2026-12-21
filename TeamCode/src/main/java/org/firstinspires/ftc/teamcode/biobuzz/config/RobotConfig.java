@@ -9,6 +9,7 @@ import com.qualcomm.hardware.rev.RevHubOrientationOnRobot.LogoFacingDirection;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot.UsbFacingDirection;
 import com.qualcomm.robotcore.hardware.DcMotorSimple.Direction;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 
 /** Robot hardware mapping, CAD dimensions, and FTC Dashboard-tunable match parameters. */
 @Config
@@ -29,6 +30,7 @@ public final class RobotConfig {
     public static final String BLOCKER_SERVO = "SB";
     public static final String TASK_RIGHT_SERVO = "FR", TASK_LEFT_SERVO = "FL";
     public static final String PINPOINT = "pinpoint";
+    public static final String HUB_IMU = "imu";
     public static final String REAR_STATUS_LED = "LED";
 
     // 4x BYNX ULTRA Standard Positional Servos (ST1..ST4, 180 deg servo x 1:2.7 speed-up = 486 deg, active 420 deg)
@@ -75,13 +77,18 @@ public final class RobotConfig {
     // Optional measured defaults. Flywheel calibration can fill in the encoder scale on the Hub.
     public static final double FLYWHEEL_TICKS_PER_WHEEL_REV = 0;
 
-    public static final double SB_IDLE = 0.25, SB_FIRE = 0.60;
+    public static final double SB_IDLE = 0.0473, SB_FIRE = 0.2240;
     public static final double FR_INIT = 1.0000, FR_HOME = 1.0000, FR_OTHER = 0.0862;
     public static final double FL_INIT = 0.0576, FL_HOME = 0.0576, FL_OTHER = 0.9542;
 
     // =========================================================================
     // FTC Dashboard (@Config) Tunable Match & SOTM Parameters (Must NOT be final)
     // =========================================================================
+    // Control Hub internal IMU heading backup & online cross-calibration with Pinpoint
+    public static boolean ENABLE_HUB_IMU_BACKUP = true;
+    public static LogoFacingDirection HUB_IMU_LOGO_DIR = HUB_LOGO_FACING;
+    public static UsbFacingDirection HUB_IMU_USB_DIR = HUB_USB_FACING;
+
     // 2-motor intake/feed (m-5 chute + m-6 roller) & 4x positional servo turret V2 tuning
     public static double INTAKE_POWER = 0.8;
     public static double INTAKE_REVERSE_POWER = 0.8;
@@ -92,7 +99,11 @@ public final class RobotConfig {
     public static double INTAKE_ROLLER_SHOT_FORWARD_SECONDS = 0.30;
     public static boolean INTAKE_ROLLER_INVERT = false;
 
-    public static double TURRET_NONLINEAR_RAMP_SECONDS = 0.20;
+    public static double TURRET_FULL_SPEED_DEG_PER_SEC = 540.0;
+    public static double TURRET_MAX_SPEED_RATIO = 0.80;
+    public static double TURRET_REWIND_SPEED_RATIO = 1.00;
+    public static double TURRET_SPEED_RAMP_SECONDS = 0.30;
+    public static double TURRET_NONLINEAR_RAMP_SECONDS = 0.30;
     public static double TURRET_NONLINEAR_JUMP_DEG = 5.0;
     public static double TURRET_SERVO_LEAD_SECONDS = 0.035;
     public static double TURRET_SETTLE_SECONDS = 0.06;
@@ -131,7 +142,7 @@ public final class RobotConfig {
     public static boolean ENABLE_DRIVE_LOW_VOLT_CAP = false;
     public static boolean DRIVE_SLEW_ENABLED = false;
     public static boolean DRIVE_TELEOP_RAMP_ENABLED = true;
-    public static double DRIVE_TELEOP_RAMP_SECONDS = 0.40;
+    public static double DRIVE_TELEOP_RAMP_SECONDS = 0.15;
     public static boolean ENABLE_TURN_LINEARITY = true;
 
     // Gamepad 2 tuning step sizes
@@ -175,6 +186,25 @@ public final class RobotConfig {
     public static double PEDRO_HOLD_TRANS_SCALE = 0.75;
     public static double PEDRO_HOLD_HEADING_SCALE = 0.65;
     public static double PEDRO_HEADING_DRIVE_RATIO = 0.35;
+
+    /** Effective turret angular speed cap (rad/s), defaulting to 80% of TURRET_FULL_SPEED_DEG_PER_SEC. */
+    public static double turretMaxSpeedRadPerSec() {
+        double fullDeg = Math.max(60.0, TURRET_FULL_SPEED_DEG_PER_SEC);
+        double ratio = Maths.clip(TURRET_MAX_SPEED_RATIO, 0.10, 1.0);
+        return Math.toRadians(fullDeg * ratio);
+    }
+
+    /** Effective turret angular speed cap during 360-deg unwrap / rewind (default 100% full speed). */
+    public static double turretRewindMaxSpeedRadPerSec() {
+        double fullDeg = Math.max(60.0, TURRET_FULL_SPEED_DEG_PER_SEC);
+        double ratio = Maths.clip(TURRET_REWIND_SPEED_RATIO, 0.10, 1.0);
+        return Math.toRadians(fullDeg * ratio);
+    }
+
+    /** Effective turret speed cap in normalized logical servo offset units/sec. */
+    public static double turretMaxLogicalUSpeed() {
+        return Math.toDegrees(turretMaxSpeedRadPerSec()) / TURRET_FULL_STROKE_DEG;
+    }
 
     /** Configures Pinpoint parameters without resetting position or IMU calibration. */
     public static int configurePinpoint(GoBildaPinpointDriver device) {

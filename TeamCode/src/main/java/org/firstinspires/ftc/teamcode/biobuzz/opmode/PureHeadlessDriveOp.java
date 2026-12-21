@@ -219,8 +219,12 @@ public final class PureHeadlessDriveOp extends LinearOpMode {
     private static boolean initHubImu(IMU imu, boolean useRobotDefault) {
         if (imu == null) return false;
         try {
-            LogoFacingDirection logo = useRobotDefault ? RobotConfig.HUB_LOGO_FACING : LogoFacingDirection.UP;
-            UsbFacingDirection usb = useRobotDefault ? RobotConfig.HUB_USB_FACING : UsbFacingDirection.FORWARD;
+            LogoFacingDirection logo = useRobotDefault
+                    ? (RobotConfig.HUB_IMU_LOGO_DIR != null ? RobotConfig.HUB_IMU_LOGO_DIR : RobotConfig.HUB_LOGO_FACING)
+                    : LogoFacingDirection.UP;
+            UsbFacingDirection usb = useRobotDefault
+                    ? (RobotConfig.HUB_IMU_USB_DIR != null ? RobotConfig.HUB_IMU_USB_DIR : RobotConfig.HUB_USB_FACING)
+                    : UsbFacingDirection.FORWARD;
             return imu.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(logo, usb)));
         } catch (RuntimeException unavailable) {
             return false;

@@ -8,7 +8,7 @@ import org.firstinspires.ftc.teamcode.biobuzz.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.biobuzz.config.TurretServoConfig;
 import org.firstinspires.ftc.teamcode.biobuzz.core.ControlLoop;
 import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
-import org.firstinspires.ftc.teamcode.biobuzz.subsystems.TurretModels.NonlinearJumpRamp;
+import org.firstinspires.ftc.teamcode.biobuzz.subsystems.TurretModels.VelocityRampLimiter;
 import org.firstinspires.ftc.teamcode.biobuzz.subsystems.TurretServoDrive;
 
 import java.util.Arrays;
@@ -18,13 +18,13 @@ import java.util.Locale;
  * 01 云台舵机零点校准 (4× BYNX ULTRA positional servos, ST1..ST4):
  * - Automatically loads any previous calibration (displays old values instead of resetting to zero)
  * - Supports jumping directly to or skipping any step from a main step menu
- * - Center 0.50 / phi = 0 is Straight REAR (正后)
+ * - Center 0.50 / phi = 0 is Straight FORWARD (正前)
  * Steps:
  *   1: +-0.01 coarse meshing
  *   2: Backlash left/right touch centering -> centerPos
  *   3: Per-servo polarity test (other 3 PWM-disabled)
- *   4: Synchronized 5-point landmark calibration (正后 / 偏左正前 / 最左 / 偏右正前 / 最右)
- *   5: 420-deg live rotation & 0.20s jump-ramp test
+ *   4: Synchronized 5-point landmark calibration (正前 / 偏左正后 / 最左 / 偏右正后 / 最右)
+ *   5: 420-deg live rotation & 80% / 0.30s velocity-ramp test
  */
 @TeleOp(name = "01 云台舵机零点校准", group = "BIOBUZZ 自测")
 public final class TurretZeroCalibrationOpMode extends CalibrationOp {
@@ -36,7 +36,7 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
     private String outcome = "未完成";
 
     @Override String intro() {
-        return "4×BYNX ULTRA 云台零点校准（0.50 = 正后）：自动读取已有参数，支持跳过任意步骤或直测 420° 旋转。";
+        return "4×BYNX ULTRA 云台零点校准（0.50 = 正前）：自动读取已有参数（兼容 v4 无缝迁移），支持跳步或直测旋转。";
     }
 
     @Override void calibrate() throws InterruptedException {
@@ -138,8 +138,8 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
                             menuMsg = "五点行程标定已保存！可直接按 A 测试旋转";
                             menuIdx = 4;
                             RobotLog.ii("BioBuzzTurret",
-                                    "01 saved: uRear=%.4f uFwdL=%.4f uLeft=%.4f uFwdR=%.4f uRight=%.4f",
-                                    cfg.uRear, cfg.uFwdLeft, cfg.uLeftLimit, cfg.uFwdRight, cfg.uRightLimit);
+                                    "01 saved: uFront=%.4f uRearL=%.4f uLeft=%.4f uRearR=%.4f uRight=%.4f",
+                                    cfg.uFront, cfg.uRearLeft, cfg.uLeftLimit, cfg.uRearRight, cfg.uRightLimit);
                             choice = 4;
                         } else {
                             menuMsg = "五点校验未通过或写入失败，请重测第 4 步";
@@ -192,9 +192,9 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
     @Override void showResults() {
         telemetry.addData("校准结果", outcome);
         if (savedConfig != null) {
-            telemetry.addData("五点偏移 u", "右极 %.4f | 右前 %.4f | 正后 %.4f | 左前 %.4f | 左极 %.4f",
-                    savedConfig.uRightLimit, savedConfig.uFwdRight, savedConfig.uRear,
-                    savedConfig.uFwdLeft, savedConfig.uLeftLimit);
+            telemetry.addData("五点偏移 u", "右极 %.4f | 右后 %.4f | 正前 %.4f | 左后 %.4f | 左极 %.4f",
+                    savedConfig.uRightLimit, savedConfig.uRearRight, savedConfig.uFront,
+                    savedConfig.uRearLeft, savedConfig.uLeftLimit);
             for (int i = 0; i < TurretServoConfig.COUNT; i++) {
                 TurretServoConfig.ServoCalib s = savedConfig.servos[i];
                 telemetry.addData(s.name, s.enabled
@@ -212,7 +212,7 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
                 "1. 齿轮啮合粗调 (±0.01，初次装齿)",
                 "2. 齿隙左右对中 (测物理中位 centerPos)" + (cfg.step2Done ? " [已标]" : " [未标]"),
                 "3. 单颗测旋向 (其余脱力，测 polarity)" + (cfg.step3Done ? " [已标]" : " [未标]"),
-                "4. 五点行程标定 (0.50 = 正后)" + (cfg.step4Done ? " [已标]" : " [未标]"),
+                "4. 五点行程标定 (0.50 = 正前)" + (cfg.step4Done ? " [已标]" : " [未标]"),
                 "5. 420° 云台旋转测试 (连续扫掠 + ±90°斜坡)",
                 "6. 保存当前配置并退出 (舵机脱力)"
         };
@@ -239,8 +239,8 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
                 telemetry.addData(RobotConfig.TURRET_SERVOS[i], "中位 %.4f | 极性 %+d | 齿隙 %.4f",
                         centerPos[i], polarity[i], cfg.servos[i].backlashPos);
             }
-            telemetry.addData("五点 u (后=0)", "右极%.4f | 右前%.4f | 正后%.4f | 左前%.4f | 左极%.4f",
-                    cfg.uRightLimit, cfg.uFwdRight, cfg.uRear, cfg.uFwdLeft, cfg.uLeftLimit);
+            telemetry.addData("五点 u (前=0)", "右极%.4f | 右后%.4f | 正前%.4f | 左后%.4f | 左极%.4f",
+                    cfg.uRightLimit, cfg.uRearRight, cfg.uFront, cfg.uRearLeft, cfg.uLeftLimit);
             telemetry.addLine("方向键上/下 选步骤 | A 进入该步 | B 直接脱力退出");
             telemetry.update();
             tickLights();
@@ -466,25 +466,25 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
     }
 
     /**
-     * Step 4: Synchronized 5-point landmark calibration with 0.50 = Straight REAR (正后).
+     * Step 4: Synchronized 5-point landmark calibration with 0.50 = Straight FORWARD (正前).
      * Pre-loads previously saved landmarks so operator sees old calibration and can tweak from there.
      * Returns 1 when all 5 confirmed, 0 to return to Menu, -1 on abort.
      */
     private int runStep4Landmarks(TurretServoDrive drive, TurretServoConfig cfg) throws InterruptedException {
         final String[] names = {
-                "1/5 正后中位 (0°)",
-                "2/5 偏左极限的正前 (+180°)",
+                "1/5 正前中位 (0°)",
+                "2/5 偏左极限的正后 (+180°)",
                 "3/5 最左极限 (约 +210°)",
-                "4/5 偏右极限的正前 (-180°)",
+                "4/5 偏右极限的正后 (-180°)",
                 "5/5 最右极限 (约 -210°)"
         };
         double[] bounds = cfg.safeLogicalUBounds();
         double uMin = bounds[0], uMax = bounds[1];
         double[] marks = {
-                cfg.uRear,
-                cfg.uFwdLeft,
+                cfg.uFront,
+                cfg.uRearLeft,
                 cfg.uLeftLimit,
-                cfg.uFwdRight,
+                cfg.uRearRight,
                 cfg.uRightLimit
         };
         boolean[] recorded = {
@@ -565,9 +565,9 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
                 warning = check;
             }
 
-            telemetry.addLine("【第 4/5 步】五点标定（0.50 = 正后 | 已加载旧值可微调）");
+            telemetry.addLine("【第 4/5 步】五点标定（0.50 = 正前 | 已加载旧值可微调）");
             telemetry.addData("当前标定点", "%s (旧值 %+.4f)", names[step], marks[step]);
-            telemetry.addData("同步偏移 u / 约估转角", "%+.4f  (约 %+.1f° 相对正后)",
+            telemetry.addData("同步偏移 u / 约估转角", "%+.4f  (约 %+.1f° 相对正前)",
                     currentU, currentU * RobotConfig.TURRET_FULL_STROKE_DEG);
             if (!warning.isEmpty()) telemetry.addLine(warning);
             telemetry.addData("各舵机输出", Arrays.toString(formatPositions(drive.lastPositions())));
@@ -580,17 +580,17 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
         }
 
         if (step < 5) return -1;
-        cfg.uRear = marks[0];
-        cfg.uFwdLeft = marks[1];
+        cfg.uFront = marks[0];
+        cfg.uRearLeft = marks[1];
         cfg.uLeftLimit = marks[2];
-        cfg.uFwdRight = marks[3];
+        cfg.uRearRight = marks[3];
         cfg.uRightLimit = marks[4];
-        smoothMoveLogicalU(drive, currentU, cfg.uRear, 0.70, "返回正后中位");
+        smoothMoveLogicalU(drive, currentU, cfg.uFront, 0.70, "返回正前中位");
         waitSeconds(0.25);
         return 1;
     }
 
-    /** Step 5: Live 420-deg rotation test including continuous slew and 0.20s nonlinear step jumps. */
+    /** Step 5: Live 420-deg rotation test with 80% speed cap and 0.30s accel/brake/reversal velocity ramp. */
     private void runStep5RotationTest(TurretServoDrive drive, TurretServoConfig cfg) throws InterruptedException {
         double minPhi = cfg.phiRightMinRad() + RobotConfig.TURRET_MARGIN;
         double maxPhi = cfg.phiLeftMaxRad() - RobotConfig.TURRET_MARGIN;
@@ -600,7 +600,10 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
         }
         double phi = 0.0;
         double rawTargetPhi = 0.0;
-        NonlinearJumpRamp ramp = new NonlinearJumpRamp();
+        boolean manualSlewing = false;
+        boolean rewindBoost = false;
+        VelocityRampLimiter limiter = new VelocityRampLimiter();
+        limiter.reset(phi);
         drive.enableAllAtLogicalU(cfg.phiToLogicalU(phi));
         boolean energized = true;
 
@@ -622,8 +625,14 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
             if (pressed(curr.right_stick_button, prev.right_stick_button)) {
                 energized = !energized;
                 if (energized) {
+                    limiter.reset(phi);
+                    manualSlewing = false;
+                    rewindBoost = false;
                     drive.enableAllAtLogicalU(cfg.phiToLogicalU(phi));
                 } else {
+                    limiter.reset(phi);
+                    manualSlewing = false;
+                    rewindBoost = false;
                     drive.disableAll();
                 }
             }
@@ -631,52 +640,74 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
             if (energized) {
                 if (pressed(curr.a, prev.a)) {
                     rawTargetPhi = 0.0;
-                    ramp.trigger(phi, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
+                    manualSlewing = false;
+                    rewindBoost = Math.abs(rawTargetPhi - phi) > Math.PI;
                 } else if (pressed(curr.x, prev.x)) {
                     rawTargetPhi = Maths.clip(Math.PI, minPhi, maxPhi);
-                    ramp.trigger(phi, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
+                    manualSlewing = false;
+                    rewindBoost = Math.abs(rawTargetPhi - phi) > Math.PI;
                 } else if (pressed(curr.y, prev.y)) {
                     rawTargetPhi = Maths.clip(-Math.PI, minPhi, maxPhi);
-                    ramp.trigger(phi, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
+                    manualSlewing = false;
+                    rewindBoost = Math.abs(rawTargetPhi - phi) > Math.PI;
                 } else if (pressed(curr.left_bumper, prev.left_bumper)) {
                     rawTargetPhi = Maths.clip(rawTargetPhi + Math.toRadians(90.0), minPhi, maxPhi);
-                    ramp.trigger(phi, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
+                    manualSlewing = false;
+                    rewindBoost = Math.abs(rawTargetPhi - phi) > Math.PI;
                 } else if (pressed(curr.right_bumper, prev.right_bumper)) {
                     rawTargetPhi = Maths.clip(rawTargetPhi - Math.toRadians(90.0), minPhi, maxPhi);
-                    ramp.trigger(phi, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
+                    manualSlewing = false;
+                    rewindBoost = Math.abs(rawTargetPhi - phi) > Math.PI;
                 } else if (pressed(curr.dpad_up, prev.dpad_up)) {
                     rawTargetPhi = maxPhi;
-                    ramp.trigger(phi, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
+                    manualSlewing = false;
+                    rewindBoost = Math.abs(rawTargetPhi - phi) > Math.PI;
                 } else if (pressed(curr.dpad_down, prev.dpad_down)) {
                     rawTargetPhi = minPhi;
-                    ramp.trigger(phi, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
+                    manualSlewing = false;
+                    rewindBoost = Math.abs(rawTargetPhi - phi) > Math.PI;
                 }
 
                 double stick = Maths.deadband(-curr.right_stick_x);
                 double dpad = (curr.dpad_left ? 1.0 : 0.0) - (curr.dpad_right ? 1.0 : 0.0);
                 double slewCmd = stick != 0.0 ? stick : 0.45 * dpad;
                 if (slewCmd != 0.0) {
-                    if (ramp.isActive()) ramp.reset();
-                    phi = Maths.clip(phi + slewCmd * Math.toRadians(150.0) * dt, minPhi, maxPhi);
+                    manualSlewing = true;
+                    rewindBoost = false;
+                    phi = limiter.trackVelocity(slewCmd * RobotConfig.turretMaxSpeedRadPerSec(), dt, minPhi, maxPhi);
                     rawTargetPhi = phi;
+                } else if (manualSlewing) {
+                    rewindBoost = false;
+                    phi = limiter.trackVelocity(0.0, dt, minPhi, maxPhi);
+                    rawTargetPhi = phi;
+                    if (!limiter.isMoving()) manualSlewing = false;
                 } else {
-                    ramp.update(rawTargetPhi, 0.0, phi, dt);
-                    phi = Maths.clip(ramp.rampedTarget(), minPhi, maxPhi);
+                    double maxSpeed = rewindBoost
+                            ? RobotConfig.turretRewindMaxSpeedRadPerSec()
+                            : RobotConfig.turretMaxSpeedRadPerSec();
+                    phi = limiter.trackPosition(rawTargetPhi, 0.0, dt, minPhi, maxPhi,
+                            maxSpeed, RobotConfig.TURRET_SPEED_RAMP_SECONDS);
+                    if (!limiter.isRamping()) rewindBoost = false;
                 }
                 drive.writeSynchronized(cfg.phiToLogicalU(phi));
             }
 
-            telemetry.addLine("【第 5/5 步】420° 云台旋转测试（含 0.20s 非线性跳变斜坡）");
-            telemetry.addData("状态 / 机械角(相对正后) / 目标", "%s | φ=%+.1f° → %+.1f°%s",
+            telemetry.addLine(String.format(Locale.ROOT,
+                    "【第 5/5 步】420° 云台旋转测试（常规 %.0f%% / 回转 %.0f%% + %.0fms 斜坡）",
+                    100.0 * RobotConfig.TURRET_MAX_SPEED_RATIO,
+                    100.0 * RobotConfig.TURRET_REWIND_SPEED_RATIO,
+                    1000.0 * RobotConfig.TURRET_SPEED_RAMP_SECONDS));
+            telemetry.addData("状态 / 机械角(相对正前) / 目标 / 速度", "%s | φ=%+.1f° → %+.1f° | %+.0f°/s%s",
                     energized ? "使能" : "已脱力",
                     Math.toDegrees(phi), Math.toDegrees(rawTargetPhi),
-                    ramp.isActive() ? " [0.2s斜坡中]" : "");
+                    Math.toDegrees(limiter.velocity()),
+                    rewindBoost && limiter.isRamping() ? " [回转满速]" : (limiter.isRamping() ? " [斜坡中]" : ""));
             telemetry.addData("炮口相对车头 / 逻辑 u", "%+.1f° | 行程 %.1f° .. %.1f° | u=%+.4f",
-                    Math.toDegrees(Maths.wrap(phi + Math.PI)),
+                    Math.toDegrees(Maths.wrap(phi)),
                     Math.toDegrees(minPhi), Math.toDegrees(maxPhi), drive.lastLogicalU());
             telemetry.addData("各舵机输出", Arrays.toString(formatPositions(drive.lastPositions())));
-            telemetry.addLine("右摇杆横 / 左右键：连续旋转 | LB/RB：±90°斜坡跳变 | A：回正后0°");
-            telemetry.addLine("X：偏左正前+180° | Y：偏右正前-180° | 上/下：最左/最右极限 | R3：脱力 | L3/B：返回菜单");
+            telemetry.addLine("右摇杆横 / 左右键：连续旋转(松手刹车斜坡) | LB/RB：±90°跳变 | A：回正前0°");
+            telemetry.addLine("X：偏左正后+180° | Y：偏右正后-180° | 上/下：最左/最右极限 | R3：脱力 | L3/B：返回菜单");
             telemetry.update();
             tickLights();
             prev.copy(curr);
@@ -706,15 +737,15 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
     private static String validateLandmark(int step, double u, double[] marks) {
         switch (step) {
             case 0:
-                return Math.abs(u) <= 0.15 ? null : "正后偏移超出 ±0.15，请核对中位";
+                return Math.abs(u) <= 0.15 ? null : "正前偏移超出 ±0.15，请核对中位";
             case 1:
-                return u > marks[0] + 0.12 ? null : "偏左正前应明显大于正后 (> +0.12)";
+                return u > marks[0] + 0.12 ? null : "偏左正后应明显大于正前 (> +0.12)";
             case 2:
-                return u > marks[1] + 0.005 ? null : "最左极限应大于偏左正前 (+0.005 以上)";
+                return u > marks[1] + 0.005 ? null : "最左极限应大于偏左正后 (+0.005 以上)";
             case 3:
-                return u < marks[0] - 0.12 ? null : "偏右正前应明显小于正后 (< -0.12)";
+                return u < marks[0] - 0.12 ? null : "偏右正后应明显小于正前 (< -0.12)";
             case 4:
-                return u < marks[3] - 0.005 ? null : "最右极限应小于偏右正前 (-0.005 以下)";
+                return u < marks[3] - 0.005 ? null : "最右极限应小于偏右正后 (-0.005 以下)";
             default:
                 return null;
         }
@@ -759,18 +790,24 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
 
     private boolean smoothMoveLogicalU(TurretServoDrive drive, double fromU, double toU, double sec, String label)
             throws InterruptedException {
-        double dur = Math.max(0.20, sec);
-        double start = Maths.time();
+        double lo = Math.min(fromU, toU) - 0.05;
+        double hi = Math.max(fromU, toU) + 0.05;
+        double vMaxU = RobotConfig.turretMaxLogicalUSpeed();
+        double rampSec = RobotConfig.TURRET_SPEED_RAMP_SECONDS;
+        VelocityRampLimiter limiter = new VelocityRampLimiter();
+        limiter.reset(fromU);
+        double last = Maths.time();
         while (active()) {
-            double s = Maths.clip((Maths.time() - start) / dur, 0.0, 1.0);
-            double alpha = 0.5 * (1.0 - Math.cos(Math.PI * s));
-            double u = fromU + alpha * (toU - fromU);
+            double now = Maths.time();
+            double dt = Maths.clip(now - last, 0.005, 0.05);
+            last = now;
+            double u = limiter.trackPosition(toU, 0.0, dt, lo, hi, vMaxU, rampSec);
             drive.writeSynchronized(u);
-            telemetry.addLine("【第 4/5 步】正在平滑移至目标位置...");
+            telemetry.addLine("【第 4/5 步】正在限速斜坡移至目标位置...");
             telemetry.addData("目标", "%s (u=%+.4f)", label, u);
             telemetry.update();
             tickLights();
-            if (s >= 1.0) return true;
+            if (Math.abs(u - toU) <= 1e-4 && Math.abs(limiter.velocity()) <= 1e-3) return true;
             sleep(15);
         }
         return false;

@@ -371,7 +371,12 @@ public final class ShotFieldCalibration extends LinearOpMode {
             turret.slewBy(rate * dt, dt);
             return;
         }
-        if (!Double.isFinite(holdTarget)) return;
+        if (!Double.isFinite(holdTarget)) {
+            if (turret.calibrated() && turret.ready() && turret.isMoving()) {
+                turret.brake(dt);
+            }
+            return;
+        }
         if (now >= holdUntil || !turret.ready()) {
             endHoldMove(previewMove ? "预瞄超时" : "微调超时");
         } else if (Math.abs(turret.angle - holdTarget) <= Math.toRadians(0.5) && turret.stableForShot()) {

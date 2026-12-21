@@ -4,6 +4,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple.Direction;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.RobotLog;
 import org.firstinspires.ftc.teamcode.biobuzz.config.CalibrationStore;
@@ -345,7 +346,12 @@ public final class Flywheel {
 
     public boolean feed(boolean fire) {
         boolean released = blocker != null && fire && !fault && target > 0;
-        if (blocker != null) blocker.setPosition(released ? RobotConfig.SB_FIRE : RobotConfig.SB_IDLE);
+        if (blocker != null) {
+            blocker.setPosition(released ? RobotConfig.SB_FIRE : RobotConfig.SB_IDLE);
+            if (blocker instanceof PwmControl) {
+                ((PwmControl) blocker).setPwmEnable();
+            }
+        }
         return released;
     }
 
