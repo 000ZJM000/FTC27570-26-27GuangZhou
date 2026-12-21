@@ -3,9 +3,12 @@ package org.firstinspires.ftc.teamcode.biobuzz.opmode;
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.OpModeManager;
+import com.qualcomm.robotcore.eventloop.opmode.OpModeRegistrar;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.RobotLog;
 import org.firstinspires.ftc.robotcore.external.Telemetry;
+import org.firstinspires.ftc.robotcore.internal.opmode.OpModeMeta;
 import org.firstinspires.ftc.teamcode.biobuzz.config.CalibrationStore;
 import org.firstinspires.ftc.teamcode.biobuzz.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.biobuzz.config.RobotStateStorage;
@@ -40,6 +43,16 @@ public final class BioBuzzTeleOp extends LinearOpMode {
     private boolean lastG1A, lastG1X, lastG1Y, lastG1DpadUp, lastG1DpadLeft, lastG1DpadRight;
     private boolean lastG2A, lastG2B, lastG2X, lastG2Y, lastG2LB, lastG2RB;
     private boolean lastG2DpadUp, lastG2DpadDown, lastG2DpadLeft, lastG2DpadRight;
+
+    @OpModeRegistrar
+    public static void registerServoDebugger(OpModeManager manager) {
+        manager.register(new OpModeMeta.Builder()
+                .setName("手柄舵机调试器 (全Config舵机)")
+                .setGroup("BIOBUZZ 诊断")
+                .setFlavor(OpModeMeta.Flavor.TELEOP)
+                .setSource(OpModeMeta.Source.ANDROID_STUDIO)
+                .build(), ServoDebuggerOp.class);
+    }
 
     @Override public void runOpMode() throws InterruptedException {
         CalibrationStore store = new CalibrationStore(hardwareMap.appContext);

@@ -1,7 +1,6 @@
 package org.firstinspires.ftc.teamcode.biobuzz.opmode;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
-import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.PwmControl;
@@ -21,7 +20,7 @@ import java.util.TreeMap;
  * never moves any servo until explicitly commanded, and supports precise step sizing,
  * smooth stick sweeping, bookmark delta measurement, PWM range switching, and PWM disable/relax.
  */
-@TeleOp(name = "手柄舵机调试器 (全Config舵机)", group = "BIOBUZZ 诊断")
+// Explicitly registered by BioBuzzTeleOp.registerServoDebugger().
 public final class ServoDebuggerOp extends LinearOpMode {
     private static final double[] STEP_SIZES = {0.001, 0.005, 0.010, 0.050, 0.100};
     private static final double HOLD_REPEAT_DELAY = 0.35;
