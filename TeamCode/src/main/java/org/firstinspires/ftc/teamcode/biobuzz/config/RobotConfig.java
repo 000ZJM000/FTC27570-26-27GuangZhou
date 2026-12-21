@@ -35,7 +35,8 @@ public final class RobotConfig {
     public static final String[] TURRET_SERVOS = {"ST1", "ST2", "ST3", "ST4"};
     public static final double TURRET_PWM_MIN_US = 500.0;
     public static final double TURRET_PWM_MAX_US = 2500.0;
-    public static final double TURRET_PWM_FRAME_US = 20000.0;
+    // BYNX Ultra supports 333 Hz; REV Servo Hub specifies a minimum 4.5 ms pulse period.
+    public static final double TURRET_PWM_FRAME_US = 5000.0; // 200 Hz on dedicated turret banks
     public static final double TURRET_SERVO_STROKE_DEG = 180.0;
     public static final double TURRET_GEAR_SPEEDUP = 2.7;
     public static final double TURRET_FULL_STROKE_DEG = TURRET_SERVO_STROKE_DEG * TURRET_GEAR_SPEEDUP; // 486.0 deg
@@ -94,12 +95,12 @@ public final class RobotConfig {
 
     public static double TURRET_NONLINEAR_RAMP_SECONDS = 0.20;
     public static double TURRET_NONLINEAR_JUMP_DEG = 5.0;
-    public static double TURRET_SERVO_LEAD_SECONDS = 0.035;
+    public static double TURRET_SERVO_LEAD_SECONDS = 0.070;
+    public static double TURRET_ACCEL_CORRECTION = 0.50;
     public static double TURRET_SETTLE_SECONDS = 0.06;
     public static double TURRET_SETTLE_DEG_PER_SEC = 540.0;
 
     public static boolean ENABLE_MOVING_LEAD = true;
-    public static double SHOT_RELEASE_SECONDS = 0.140;
     public static double FLIGHT_NEAR_MM = 1000.0;
     public static double FLIGHT_NEAR_SECONDS = 0.34;
     public static double FLIGHT_FAR_MM = 3500.0;

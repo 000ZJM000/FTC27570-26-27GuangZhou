@@ -34,6 +34,8 @@ public final class Turret {
     private double lockedForwardPhi = Math.PI;
     private double settleRemainingSec;
     private double stillSeconds;
+    private double estimatedPhi;
+    private double estimatedSpeed;
 
     /** Current ramped mechanical angle phi (rad, 0 = straight rear 正后, CCW positive). */
     public double angle;
@@ -73,6 +75,7 @@ public final class Turret {
     public double maxPhiRad() { return maxPhi; }
     public double span() { return servoConfig.totalSpanRad(); }
     public double boreRelative() { return Maths.wrap(angle + Math.PI); }
+    public double estimatedBoreRelative() { return Maths.wrap(estimatedPhi + Math.PI); }
     public double nearestForwardPhi() { return range.nearestForward(angle); }
     public boolean motorResponding() { return drive.responding(); }
     public boolean ready() { return calibrated() && engaged && motorResponding(); }
@@ -92,8 +95,8 @@ public final class Turret {
     public void engageAt(double initialPhiRad) {
         if (!calibrated()) return;
         double clamped = Maths.clip(Double.isFinite(initialPhiRad) ? initialPhiRad : 0.0, minPhi, maxPhi);
-        angle = target = clamped;
-        speed = 0.0;
+        angle = estimatedPhi = target = clamped;
+        speed = estimatedSpeed = 0.0;
         engaged = true;
         freewheeling = false;
         controlMode = ControlMode.IDLE;
@@ -110,7 +113,7 @@ public final class Turret {
         controlMode = ControlMode.IDLE;
         range.reset();
         jumpRamp.reset();
-        speed = 0.0;
+        speed = estimatedSpeed = 0.0;
         stillSeconds = 0.0;
         if (free) {
             engaged = false;
@@ -141,18 +144,37 @@ public final class Turret {
         localHold = Double.NaN;
         range.reset();
         target = lockedForwardPhi;
-        worldError = Maths.wrap(lockedForwardPhi - angle);
         commandPhi(lockedForwardPhi, 0.0, dt);
+        worldError = Maths.wrap(lockedForwardPhi - estimatedPhi);
     }
 
     public boolean atForwardZero() {
         return ready() && !jumpRamp.isActive() && settleRemainingSec <= 0.0
-                && Math.abs(boreRelative()) <= RobotConfig.SHOT_AIM_TOLERANCE;
+                && Math.abs(boreRelative()) <= RobotConfig.SHOT_AIM_TOLERANCE
+                && Math.abs(estimatedBoreRelative()) <= RobotConfig.SHOT_AIM_TOLERANCE;
     }
 
-    /** Field-centric aiming with overlap hysteresis, 360-deg unwrap, and forced 0.2s jump ramp. */
+    /** Field-centric aiming with servo-response prediction, including the geometric fallback. */
     public void aim(PinpointPose pose, int goalNumber, double bearing, double lineRate,
                     double yawTrim, double stick, double dt) {
+        double goalRate = goalNumber == 0 || !Double.isFinite(lineRate) ? 0.0 : Maths.clip(lineRate, -8.0, 8.0);
+        double leadSeconds = Math.max(0.0, RobotConfig.TURRET_SERVO_LEAD_SECONDS);
+        double positionAge = pose == null ? 0.0 : pose.positionStaleSeconds(Maths.time());
+        double currentBearing = Maths.wrap(bearing + goalRate * positionAge);
+        double predictedBearing = Maths.wrap(currentBearing + goalRate * leadSeconds);
+        aimInternal(pose, goalNumber, currentBearing, predictedBearing, goalRate, leadSeconds, yawTrim, dt);
+    }
+
+    /** Field-centric aiming with the current and predicted SOTM shot-map bearings. */
+    public void aimPredicted(PinpointPose pose, int goalNumber, double currentBearing, double predictedBearing,
+                             double lineRate, double yawTrim, double stick, double dt) {
+        double goalRate = goalNumber == 0 || !Double.isFinite(lineRate) ? 0.0 : Maths.clip(lineRate, -8.0, 8.0);
+        aimInternal(pose, goalNumber, currentBearing, predictedBearing, goalRate,
+                Math.max(0.0, RobotConfig.TURRET_SERVO_LEAD_SECONDS), yawTrim, dt);
+    }
+
+    private void aimInternal(PinpointPose pose, int goalNumber, double currentBearing, double predictedBearing,
+                             double goalRate, double leadSeconds, double yawTrim, double dt) {
         if (!calibrated()) {
             stop();
             return;
@@ -176,26 +198,33 @@ public final class Turret {
             return;
         }
         localHold = Double.NaN;
-        double actualBearing = pose.heading + boreRelative();
-        if (!Double.isFinite(worldBearing)) worldBearing = actualBearing - yawTrim;
-        if (goalNumber != 0 && trackedGoal != goalNumber) {
-            trackedGoal = goalNumber;
-            jumpRamp.trigger(angle, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
+        double headingAge = pose.headingStaleSeconds(Maths.time());
+        double currentHeading = pose.predictHeading(headingAge);
+        if (goalNumber == 0) {
+            trackedGoal = 0;
+            if (!Double.isFinite(worldBearing)) {
+                worldBearing = Maths.wrap(currentHeading + estimatedBoreRelative() - yawTrim);
+            }
+        } else {
+            if (trackedGoal != goalNumber) {
+                trackedGoal = goalNumber;
+                jumpRamp.trigger(angle, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
+            }
+            worldBearing = Maths.wrap(currentBearing);
         }
-        if (goalNumber != 0) worldBearing = Maths.wrap(bearing);
 
-        double goalRate = goalNumber == 0 ? 0.0 : Maths.clip(lineRate, -5.0, 5.0);
-        double relativeRate = goalRate - pose.yawRate;
-        double lead = Maths.clip(relativeRate * RobotConfig.TURRET_SERVO_LEAD_SECONDS,
-                -Math.toRadians(8.0), Math.toRadians(8.0));
-        double desiredBore = Maths.wrap(worldBearing + yawTrim - pose.heading + lead);
+        double targetAtLead = goalNumber == 0 ? worldBearing : Maths.wrap(predictedBearing);
+        double headingHorizon = headingAge + leadSeconds;
+        double predictedHeading = pose.predictHeading(headingHorizon);
+        double relativeRate = goalRate - pose.predictYawRate(headingHorizon);
+        double desiredBore = Maths.wrap(targetAtLead + yawTrim - predictedHeading);
 
         target = range.target(desiredBore, angle);
         if (range.unwrapped) {
             jumpRamp.trigger(angle, RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS);
         }
-        worldError = Maths.wrap(worldBearing + yawTrim - actualBearing);
         commandPhi(target, range.reachable ? relativeRate : 0.0, dt);
+        worldError = Maths.wrap(worldBearing + yawTrim - (currentHeading + estimatedBoreRelative()));
         if (range.rewinding && !jumpRamp.isActive() && settleRemainingSec <= 0.0) {
             range.finishRewind();
         }
@@ -242,12 +271,21 @@ public final class Turret {
         double prevAngle = angle;
         angle = Maths.clip(jumpRamp.rampedTarget(), minPhi, maxPhi);
         speed = (angle - prevAngle) / safeDt;
+
+        double previousEstimate = estimatedPhi;
+        double tau = Math.max(0.0, RobotConfig.TURRET_SERVO_LEAD_SECONDS);
+        double servoStep = (angle - estimatedPhi) * safeDt / (tau + safeDt);
+        double maxStep = Math.toRadians(Math.max(120.0, RobotConfig.TURRET_SETTLE_DEG_PER_SEC)) * safeDt;
+        estimatedPhi = Maths.clip(estimatedPhi + Maths.clip(servoStep, -maxStep, maxStep), minPhi, maxPhi);
+        estimatedSpeed = (estimatedPhi - previousEstimate) / safeDt;
+
         // The frame in which the ramp finishes still belongs to the commanded motion.
         if (wasRamping || jumpRamp.isActive() || jumpRamp.justStarted()) {
             stillSeconds = 0.0;
         } else {
             settleRemainingSec = Math.max(0.0, settleRemainingSec - safeDt);
-            if (Math.abs(speed) <= RobotConfig.SHOT_TURRET_STILL_RATE) stillSeconds += safeDt;
+            if (Math.abs(speed) <= RobotConfig.SHOT_TURRET_STILL_RATE
+                    && Math.abs(estimatedSpeed) <= RobotConfig.SHOT_TURRET_STILL_RATE) stillSeconds += safeDt;
             else stillSeconds = 0.0;
         }
         drive.writeSynchronized(servoConfig.phiToLogicalU(angle));
@@ -268,6 +306,11 @@ public final class Turret {
                 && stillSeconds >= RobotConfig.SHOT_TURRET_STILL_SECONDS;
     }
 
+    public boolean transitioningForShot() {
+        return jumpRamp.isActive() || settleRemainingSec > 0.0
+                || (controlMode == ControlMode.AIM && range.rewinding);
+    }
+
     public void stop() {
         if (freewheeling || !calibrated()) {
             drive.disableAll();
@@ -275,7 +318,7 @@ public final class Turret {
         } else {
             drive.holdCurrent();
         }
-        speed = 0.0;
+        speed = estimatedSpeed = 0.0;
         worldBearing = Double.NaN;
         localHold = Double.NaN;
         fieldTracking = false;

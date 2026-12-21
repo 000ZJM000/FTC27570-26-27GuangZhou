@@ -1,12 +1,22 @@
 package org.firstinspires.ftc.teamcode.biobuzz.subsystems;
 
+import com.qualcomm.hardware.lynx.LynxController;
+import com.qualcomm.hardware.lynx.LynxModule;
+import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.ServoController;
+import com.qualcomm.robotcore.hardware.configuration.LynxConstants;
+import com.qualcomm.robotcore.util.RobotLog;
 import org.firstinspires.ftc.teamcode.biobuzz.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.biobuzz.config.TurretServoConfig;
 import org.firstinspires.ftc.teamcode.biobuzz.config.TurretServoConfig.ServoCalib;
 import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * Direct-position actuator layer for 4x parallel BYNX ULTRA standard servos (ST1..ST4).
@@ -25,10 +35,6 @@ public final class TurretServoDrive {
 
     public TurretServoDrive(HardwareMap map, TurretServoConfig config) {
         this.config = config != null ? config.copy() : TurretServoConfig.defaults();
-        PwmControl.PwmRange range = new PwmControl.PwmRange(
-                RobotConfig.TURRET_PWM_MIN_US,
-                RobotConfig.TURRET_PWM_MAX_US,
-                RobotConfig.TURRET_PWM_FRAME_US);
         for (int i = 0; i < TurretServoConfig.COUNT; i++) {
             String name = this.config.servos[i] != null ? this.config.servos[i].name : RobotConfig.TURRET_SERVOS[i];
             Servo servo = map.tryGet(Servo.class, name);
@@ -37,16 +43,76 @@ public final class TurretServoDrive {
                 configuredCount++;
                 if (servo instanceof PwmControl) {
                     pwms[i] = (PwmControl) servo;
-                    try {
-                        pwms[i].setPwmRange(range);
-                    } catch (RuntimeException ignored) {
-                        // Some controllers may keep default PWM frame.
-                    }
                 }
             }
             lastPositions[i] = this.config.servos[i].centerPos;
         }
+        // REV Servo Hub pulse periods are bank-wide. Use one period for all four coupled servos.
+        double frameUs = !hasMixedServoBank(map) && allOnServoHubs(map)
+                ? RobotConfig.TURRET_PWM_FRAME_US : PwmControl.PwmRange.defaultRange.usFrame;
+        PwmControl.PwmRange range = new PwmControl.PwmRange(
+                RobotConfig.TURRET_PWM_MIN_US, RobotConfig.TURRET_PWM_MAX_US, frameUs);
+        for (PwmControl pwm : pwms) {
+            if (pwm == null) continue;
+            try {
+                pwm.setPwmRange(range);
+            } catch (RuntimeException unavailable) {
+                RobotLog.ww("BioBuzzTurret", "PWM range configuration failed: %s", unavailable.toString());
+            }
+        }
         disableAll();
+    }
+
+    private boolean allOnServoHubs(HardwareMap map) {
+        // Only the Servo Hub documentation specifies support for a 5 ms period.
+        Set<ServoController> checked = new HashSet<>();
+        List<LynxModule> modules = map.getAll(LynxModule.class);
+        for (Servo servo : servos) {
+            if (servo == null) continue;
+            ServoController controller = servo.getController();
+            if (!checked.add(controller)) continue;
+            if (!(controller instanceof LynxController)) return false;
+            LynxController lynx = (LynxController) controller;
+            LynxModule matchingModule = null;
+            for (LynxModule module : modules) {
+                // LynxController.getConnectionInfo() delegates directly to its module.
+                if (module.getConnectionInfo().equals(lynx.getConnectionInfo())
+                        && module.getSerialNumber().equals(lynx.getSerialNumber())) {
+                    matchingModule = module;
+                    break;
+                }
+            }
+            if (matchingModule == null) return false;
+            try {
+                if (matchingModule.getRevProductNumber() != LynxConstants.SERVO_HUB_PRODUCT_NUMBER) return false;
+            } catch (RuntimeException unavailable) {
+                RobotLog.ww("BioBuzzTurret", "Servo Hub type check failed: %s", unavailable.toString());
+                return false;
+            }
+        }
+        return !checked.isEmpty();
+    }
+
+    private boolean hasMixedServoBank(HardwareMap map) {
+        for (Servo other : map.getAll(Servo.class)) {
+            boolean turretServo = false;
+            for (Servo servo : servos) {
+                if (servo == other) turretServo = true;
+            }
+            if (!turretServo && sharesTurretBank(other.getController(), other.getPortNumber())) return true;
+        }
+        for (CRServo other : map.getAll(CRServo.class)) {
+            if (sharesTurretBank(other.getController(), other.getPortNumber())) return true;
+        }
+        return false;
+    }
+
+    private boolean sharesTurretBank(ServoController controller, int port) {
+        for (Servo servo : servos) {
+            if (servo != null && servo.getController() == controller
+                    && servo.getPortNumber() / 3 == port / 3) return true;
+        }
+        return false;
     }
 
     public void setConfig(TurretServoConfig config) {
