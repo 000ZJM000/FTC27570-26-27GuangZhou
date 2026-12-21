@@ -33,7 +33,6 @@ public final class Turret {
     private double localHold = Double.NaN;
     private double lockedForwardPhi = Math.PI;
     private double settleRemainingSec;
-    private double pendingSettleAfterRamp;
     private double stillSeconds;
 
     /** Current ramped mechanical angle phi (rad, 0 = straight rear 正后, CCW positive). */
@@ -233,17 +232,18 @@ public final class Turret {
         freewheeling = false;
         boolean wasRamping = jumpRamp.isActive();
         jumpRamp.update(rawTargetPhi, rawRate, angle, safeDt);
-        if (jumpRamp.isActive() && !wasRamping) {
-            double jumpDist = Math.abs(rawTargetPhi - angle);
+        if (jumpRamp.justStarted()) {
+            double jumpDist = Math.abs(rawTargetPhi - jumpRamp.startAngle());
             double physTime = jumpDist / Math.toRadians(Math.max(120.0, RobotConfig.TURRET_SETTLE_DEG_PER_SEC));
-            pendingSettleAfterRamp = Math.max(RobotConfig.TURRET_SETTLE_SECONDS,
-                    physTime - RobotConfig.TURRET_NONLINEAR_RAMP_SECONDS + 0.04);
+            double settleAfterRamp = Math.max(RobotConfig.TURRET_SETTLE_SECONDS,
+                    physTime - jumpRamp.durationSeconds() + 0.04);
+            settleRemainingSec = Math.max(settleRemainingSec, settleAfterRamp);
         }
         double prevAngle = angle;
         angle = Maths.clip(jumpRamp.rampedTarget(), minPhi, maxPhi);
         speed = (angle - prevAngle) / safeDt;
-        if (jumpRamp.isActive()) {
-            settleRemainingSec = pendingSettleAfterRamp;
+        // The frame in which the ramp finishes still belongs to the commanded motion.
+        if (wasRamping || jumpRamp.isActive() || jumpRamp.justStarted()) {
             stillSeconds = 0.0;
         } else {
             settleRemainingSec = Math.max(0.0, settleRemainingSec - safeDt);

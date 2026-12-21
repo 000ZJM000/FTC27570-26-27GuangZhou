@@ -111,9 +111,16 @@ public final class TurretModels {
      * while adding ZERO lag during smooth continuous tracking.
      */
     public static final class NonlinearJumpRamp {
+        private static final double MIN_TRIGGER_RAD = Math.toRadians(0.5);
+        private static final double MAX_EXPECTED_STEP_RAD = Math.toRadians(45.0);
+
         private boolean active;
+        private boolean pendingTrigger;
+        private boolean justStarted;
         private boolean initialized;
         private double rampStartAngle;
+        private double pendingStartAngle;
+        private double pendingDuration;
         private double prevRawTarget;
         private double elapsed;
         private double duration = 0.20;
@@ -122,15 +129,16 @@ public final class TurretModels {
 
         public void reset() {
             active = false;
+            pendingTrigger = false;
+            justStarted = false;
             initialized = false;
             elapsed = 0.0;
         }
 
         public void trigger(double currentAngle, double durationSeconds) {
-            duration = Math.max(0.05, durationSeconds);
-            rampStartAngle = active ? rampedTarget : currentAngle;
-            elapsed = 0.0;
-            active = true;
+            pendingDuration = Math.max(0.05, durationSeconds);
+            pendingStartAngle = active ? rampedTarget : currentAngle;
+            pendingTrigger = true;
             if (!initialized) {
                 rampedTarget = currentAngle;
                 rampedRate = 0.0;
@@ -147,20 +155,25 @@ public final class TurretModels {
                            double rampSeconds, double jumpThresholdRad) {
             double dur = Math.max(0.05, rampSeconds);
             double safeDt = Maths.clip(dt, 0.0005, 0.25);
-            if (!initialized) {
-                if (!active && Math.abs(rawTarget - currentAngle) > jumpThresholdRad) {
-                    duration = dur;
-                    rampStartAngle = currentAngle;
-                    elapsed = 0.0;
-                    active = true;
+            double safeRate = Double.isFinite(rawRate) ? rawRate : 0.0;
+            double expectedDelta = Maths.clip(safeRate * safeDt, -MAX_EXPECTED_STEP_RAD, MAX_EXPECTED_STEP_RAD);
+            justStarted = false;
+
+            if (pendingTrigger) {
+                pendingTrigger = false;
+                if (Math.abs(rawTarget - pendingStartAngle) > MIN_TRIGGER_RAD) {
+                    startRamp(pendingStartAngle, pendingDuration);
+                } else {
+                    active = false;
                 }
-                prevRawTarget = rawTarget;
                 initialized = true;
-            } else if (Math.abs(rawTarget - prevRawTarget) > jumpThresholdRad) {
-                duration = dur;
-                rampStartAngle = active ? rampedTarget : currentAngle;
-                elapsed = 0.0;
-                active = true;
+            } else if (!initialized) {
+                if (!active && Math.abs(rawTarget - currentAngle) > jumpThresholdRad) {
+                    startRamp(currentAngle, dur);
+                }
+                initialized = true;
+            } else if (Math.abs(rawTarget - (prevRawTarget + expectedDelta)) > jumpThresholdRad) {
+                startRamp(active ? rampedTarget : currentAngle, dur);
             }
             prevRawTarget = rawTarget;
 
@@ -169,22 +182,33 @@ public final class TurretModels {
                 if (elapsed >= duration) {
                     active = false;
                     rampedTarget = rawTarget;
-                    rampedRate = rawRate;
+                    rampedRate = safeRate;
                 } else {
                     double s = Maths.clip(elapsed / duration, 0.0, 1.0);
                     double alpha = 0.5 * (1.0 - Math.cos(Math.PI * s));
                     double dAlphaDt = (Math.PI / (2.0 * duration)) * Math.sin(Math.PI * s);
                     double delta = rawTarget - rampStartAngle;
                     rampedTarget = rampStartAngle + alpha * delta;
-                    rampedRate = Maths.clip(dAlphaDt * delta + alpha * rawRate, -MAX_RAMP_RATE, MAX_RAMP_RATE);
+                    rampedRate = Maths.clip(dAlphaDt * delta + alpha * safeRate, -MAX_RAMP_RATE, MAX_RAMP_RATE);
                 }
             } else {
                 rampedTarget = rawTarget;
-                rampedRate = rawRate;
+                rampedRate = safeRate;
             }
         }
 
-        public boolean isActive() { return active; }
+        private void startRamp(double startAngle, double rampDuration) {
+            rampStartAngle = startAngle;
+            duration = rampDuration;
+            elapsed = 0.0;
+            active = true;
+            justStarted = true;
+        }
+
+        public boolean isActive() { return active || pendingTrigger; }
+        public boolean justStarted() { return justStarted; }
+        public double startAngle() { return rampStartAngle; }
+        public double durationSeconds() { return duration; }
         public double rampedTarget() { return rampedTarget; }
         public double rampedRate() { return rampedRate; }
         public double progress() { return active ? Maths.clip(elapsed / Math.max(0.05, duration), 0.0, 1.0) : 1.0; }

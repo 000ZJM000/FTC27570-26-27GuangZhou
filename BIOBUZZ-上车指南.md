@@ -62,7 +62,7 @@ TeamCode Java 源码按职责整理在 `org.firstinspires.ftc.teamcode.biobuzz` 
 
 - 云台直接由 `ST1`–`ST4` 位置控制，以 **`0.50 = 正后`（$\phi = 0$）** 为中点，按 `01` 五点分段线性插值把机械角 $\phi \in [-210^\circ, +210^\circ]$ 映射为同步伺服偏移量 $u$（留 `TURRET_MARGIN = 4°` 端点缓冲）。
 - 正前方（$\pm 180^\circ$）附近有约 `60°` 双重重叠区：`Range420` 在重叠区内保持当前分支迟滞防抖；仅当越出当前侧软极限时才跨过 `360°` 切换到对侧分支。
-- **0.20 s 强制斜坡**：在开机/模式切换、切换得分点、锁正前与自瞄切换、360° 越界回转跨缝或任意 `> 5°`（`TURRET_NONLINEAR_JUMP_DEG`）非线性位置跳变时，`NonlinearJumpRamp` 强制施加 `0.20 s`（`TURRET_NONLINEAR_RAMP_SECONDS`）C¹ 余弦位置斜坡；平稳连续追踪期间零附加延迟。
+- **0.20 s 强制斜坡**：在模式切换、切换得分点、锁正前与自瞄切换、360° 越界回转跨缝时，`NonlinearJumpRamp` 施加 `0.20 s`（`TURRET_NONLINEAR_RAMP_SECONDS`）C¹ 余弦位置斜坡。连续追踪时先扣除角速度产生的预期位移，剩余跳变超过 `5°`（`TURRET_NONLINEAR_JUMP_DEG`）才触发斜坡。大幅回转的到位判断在斜坡结束后继续等待，等待时间按跳变距离和 `TURRET_SETTLE_DEG_PER_SEC` 计算。
 
 ## 日常操控（Biobuzz角落出发）
 

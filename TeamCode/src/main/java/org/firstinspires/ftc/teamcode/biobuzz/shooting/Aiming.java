@@ -44,7 +44,7 @@ public final class Aiming {
         }
 
         public static boolean noFireZone(PinpointPose pose) {
-            return pose.positionValid && pose.headingValid
+            return positionForAim(pose) && pose.headingUsable()
                     && FieldTargets.fullyInNoFireZone(pose.forward, pose.left, pose.heading);
         }
 
