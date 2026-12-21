@@ -58,7 +58,7 @@ APK 输出到 `TeamCode/build/outputs/apk/debug/TeamCode-debug.apk`。
 | 航向备援 | `imu` | Control Hub 内置 IMU，默认 Logo 朝车右、USB 朝上，安装方向在 `RobotConfig` 设置 |
 | KIRIN V3 尾灯（可选） | `LED` | 接线所用 I²C 总线，设备类型选 **STM32 Smart LED Module V3** |
 
-飞轮方向以 04 保存的结果为准。Pinpoint 使用 FTC SDK 的 goBILDA 4-Bar 里程轮预设。SL/SR 吸取位置为 **0.79 / 0.28**，抬起为 **0.53 / 0.50**。FR/FL 的 INIT 位置为 **0.855 / 0.155**，普通自动及手动 START 后收回到 **0.98 / 0.055**，放下为 **0.00 / 1.00**；直接停模式 START 时保留 INIT 位置。
+飞轮方向以 04 保存的结果为准。Pinpoint 使用 FTC SDK 的 goBILDA 4-Bar 里程轮预设。SL/SR 吸取位置为 **0.79 / 0.28**，抬起为 **0.53 / 0.50**。FR/FL 的 INIT 与抬起（收回）位置为 **1.0000 / 0.0576**，降下（放下）为 **0.0862 / 0.9542**；直接停模式 START 时保留 INIT 位置。
 
 ## 第一次上车
 

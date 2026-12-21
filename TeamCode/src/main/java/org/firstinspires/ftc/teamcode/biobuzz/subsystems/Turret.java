@@ -36,7 +36,7 @@ public final class Turret {
     private double pendingSettleAfterRamp;
     private double stillSeconds;
 
-    /** Current ramped mechanical angle phi (rad, 0 = straight forward 正前, CCW positive). */
+    /** Current ramped mechanical angle phi (rad, 0 = straight rear 正后, CCW positive). */
     public double angle;
     /** Raw un-ramped desired mechanical angle phi (rad). */
     public double target;
@@ -73,7 +73,7 @@ public final class Turret {
     public double minPhiRad() { return minPhi; }
     public double maxPhiRad() { return maxPhi; }
     public double span() { return servoConfig.totalSpanRad(); }
-    public double boreRelative() { return Maths.wrap(angle); }
+    public double boreRelative() { return Maths.wrap(angle + Math.PI); }
     public double nearestForwardPhi() { return range.nearestForward(angle); }
     public boolean motorResponding() { return drive.responding(); }
     public boolean ready() { return calibrated() && engaged && motorResponding(); }

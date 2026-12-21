@@ -20,7 +20,7 @@ public final class RobotConfig {
             Direction.REVERSE, Direction.REVERSE, Direction.FORWARD, Direction.FORWARD
     };
     public static final String INTAKE = "m-5";
-    public static final Direction INTAKE_DIRECTION = Direction.REVERSE;
+    public static final Direction INTAKE_DIRECTION = Direction.FORWARD;
     public static final String INTAKE_ROLLER = "m-6";
     public static final Direction INTAKE_ROLLER_DIRECTION = Direction.REVERSE;
     public static final String FLYWHEEL_LEFT = "m-7", FLYWHEEL_ENCODER_MOTOR = "m-8";
@@ -76,8 +76,8 @@ public final class RobotConfig {
     public static final double FLYWHEEL_TICKS_PER_WHEEL_REV = 0;
 
     public static final double SB_IDLE = 0.25, SB_FIRE = 0.60;
-    public static final double FR_INIT = 0.855, FR_HOME = 0.98, FR_OTHER = 0.0;
-    public static final double FL_INIT = 0.155, FL_HOME = 0.055, FL_OTHER = 1.0;
+    public static final double FR_INIT = 1.0000, FR_HOME = 1.0000, FR_OTHER = 0.0862;
+    public static final double FL_INIT = 0.0576, FL_HOME = 0.0576, FL_OTHER = 0.9542;
 
     // =========================================================================
     // FTC Dashboard (@Config) Tunable Match & SOTM Parameters (Must NOT be final)

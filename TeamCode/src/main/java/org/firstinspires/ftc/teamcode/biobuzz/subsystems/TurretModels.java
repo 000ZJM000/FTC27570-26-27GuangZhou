@@ -15,9 +15,9 @@ public final class TurretModels {
     private TurretModels() {}
 
     /**
-     * Branch selector for a 420-degree forward-centered turret:
-     * phi = 0 is straight forward (正前); phi = +pi and -pi are both straight backward (正后).
-     * Keeps the active branch inside the ~60 deg rear overlap without unnecessary flipping,
+     * Branch selector for a 420-degree rear-centered turret:
+     * phi = 0 is straight rear (正后); phi = +pi and -pi are both straight forward (正前).
+     * Keeps the active branch inside the ~60 deg forward overlap without unnecessary flipping,
      * and triggers a clean 360-degree unwrap only at soft travel limits.
      */
     public static final class Range420 {
@@ -65,7 +65,7 @@ public final class TurretModels {
 
         /** Pure query without mutating hysteresis state; returns NaN if outside [minPhi, maxPhi]. */
         public double preview(double boreBearingRad, double refPhiRad) {
-            double base = Maths.wrap(boreBearingRad);
+            double base = Maths.wrap(boreBearingRad - Math.PI);
             double best = Double.NaN;
             double bestDist = Double.POSITIVE_INFINITY;
             for (int k = -1; k <= 1; k++) {
@@ -83,7 +83,7 @@ public final class TurretModels {
         }
 
         private double nearestClamped(double boreBearingRad, double refPhiRad) {
-            double base = Maths.wrap(boreBearingRad);
+            double base = Maths.wrap(boreBearingRad - Math.PI);
             double best = Maths.clip(base, minPhi, maxPhi);
             double bestDist = Double.POSITIVE_INFINITY;
             for (int k = -1; k <= 1; k++) {
@@ -98,9 +98,10 @@ public final class TurretModels {
             return best;
         }
 
-        /** Center straight forward (phi = 0) when centered at 0.50. */
+        /** Closer of the two straight-forward branches (boreBearing = 0, i.e., phi = +pi or -pi). */
         public double nearestForward(double currentPhiRad) {
-            return Maths.clip(0.0, minPhi, maxPhi);
+            double best = preview(0.0, currentPhiRad);
+            return Double.isFinite(best) ? best : nearestClamped(0.0, currentPhiRad);
         }
     }
 

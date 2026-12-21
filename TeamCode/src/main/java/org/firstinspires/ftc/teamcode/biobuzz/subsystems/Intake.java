@@ -212,10 +212,10 @@ public final class Intake {
             if (right == null && left == null) return "未配置 FR、FL";
             if (right == null) return "未配置 FR";
             if (left == null) return "未配置 FL";
-            if (position == Position.INIT) return String.format("初始化 %.3f / %.3f", RobotConfig.FR_INIT, RobotConfig.FL_INIT);
+            if (position == Position.INIT) return String.format("初始化 %.4f / %.4f", RobotConfig.FR_INIT, RobotConfig.FL_INIT);
             return position == Position.LOWERED
-                    ? String.format("放下 %.2f / %.2f", RobotConfig.FR_OTHER, RobotConfig.FL_OTHER)
-                    : String.format("收回 %.2f / %.3f", RobotConfig.FR_HOME, RobotConfig.FL_HOME);
+                    ? String.format("放下 %.4f / %.4f", RobotConfig.FR_OTHER, RobotConfig.FL_OTHER)
+                    : String.format("收回 %.4f / %.4f", RobotConfig.FR_HOME, RobotConfig.FL_HOME);
         }
     }
 }

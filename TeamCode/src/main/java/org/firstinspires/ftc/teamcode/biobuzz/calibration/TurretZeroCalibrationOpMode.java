@@ -18,12 +18,12 @@ import java.util.Locale;
  * 01 云台舵机零点校准 (4× BYNX ULTRA positional servos, ST1..ST4):
  * - Automatically loads any previous calibration (displays old values instead of resetting to zero)
  * - Supports jumping directly to or skipping any step from a main step menu
- * - Center 0.50 / phi = 0 is Straight FORWARD (正前)
+ * - Center 0.50 / phi = 0 is Straight REAR (正后)
  * Steps:
  *   1: +-0.01 coarse meshing
  *   2: Backlash left/right touch centering -> centerPos
  *   3: Per-servo polarity test (other 3 PWM-disabled)
- *   4: Synchronized 5-point landmark calibration (正前 / 偏左正后 / 最左 / 偏右正后 / 最右)
+ *   4: Synchronized 5-point landmark calibration (正后 / 偏左正前 / 最左 / 偏右正前 / 最右)
  *   5: 420-deg live rotation & 0.20s jump-ramp test
  */
 @TeleOp(name = "01 云台舵机零点校准", group = "BIOBUZZ 自测")
@@ -36,7 +36,7 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
     private String outcome = "未完成";
 
     @Override String intro() {
-        return "4×BYNX ULTRA 云台零点校准（0.50 = 正前）：自动读取已有参数，支持跳过任意步骤或直测 420° 旋转。";
+        return "4×BYNX ULTRA 云台零点校准（0.50 = 正后）：自动读取已有参数，支持跳过任意步骤或直测 420° 旋转。";
     }
 
     @Override void calibrate() throws InterruptedException {
@@ -138,8 +138,8 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
                             menuMsg = "五点行程标定已保存！可直接按 A 测试旋转";
                             menuIdx = 4;
                             RobotLog.ii("BioBuzzTurret",
-                                    "01 saved: uFront=%.4f uRearL=%.4f uLeft=%.4f uRearR=%.4f uRight=%.4f",
-                                    cfg.uFront, cfg.uRearLeft, cfg.uLeftLimit, cfg.uRearRight, cfg.uRightLimit);
+                                    "01 saved: uRear=%.4f uFwdL=%.4f uLeft=%.4f uFwdR=%.4f uRight=%.4f",
+                                    cfg.uRear, cfg.uFwdLeft, cfg.uLeftLimit, cfg.uFwdRight, cfg.uRightLimit);
                             choice = 4;
                         } else {
                             menuMsg = "五点校验未通过或写入失败，请重测第 4 步";
@@ -192,9 +192,9 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
     @Override void showResults() {
         telemetry.addData("校准结果", outcome);
         if (savedConfig != null) {
-            telemetry.addData("五点偏移 u", "右极 %.4f | 右后 %.4f | 正前 %.4f | 左后 %.4f | 左极 %.4f",
-                    savedConfig.uRightLimit, savedConfig.uRearRight, savedConfig.uFront,
-                    savedConfig.uRearLeft, savedConfig.uLeftLimit);
+            telemetry.addData("五点偏移 u", "右极 %.4f | 右前 %.4f | 正后 %.4f | 左前 %.4f | 左极 %.4f",
+                    savedConfig.uRightLimit, savedConfig.uFwdRight, savedConfig.uRear,
+                    savedConfig.uFwdLeft, savedConfig.uLeftLimit);
             for (int i = 0; i < TurretServoConfig.COUNT; i++) {
                 TurretServoConfig.ServoCalib s = savedConfig.servos[i];
                 telemetry.addData(s.name, s.enabled
@@ -212,7 +212,7 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
                 "1. 齿轮啮合粗调 (±0.01，初次装齿)",
                 "2. 齿隙左右对中 (测物理中位 centerPos)" + (cfg.step2Done ? " [已标]" : " [未标]"),
                 "3. 单颗测旋向 (其余脱力，测 polarity)" + (cfg.step3Done ? " [已标]" : " [未标]"),
-                "4. 五点行程标定 (0.50 = 正前)" + (cfg.step4Done ? " [已标]" : " [未标]"),
+                "4. 五点行程标定 (0.50 = 正后)" + (cfg.step4Done ? " [已标]" : " [未标]"),
                 "5. 420° 云台旋转测试 (连续扫掠 + ±90°斜坡)",
                 "6. 保存当前配置并退出 (舵机脱力)"
         };
@@ -239,8 +239,8 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
                 telemetry.addData(RobotConfig.TURRET_SERVOS[i], "中位 %.4f | 极性 %+d | 齿隙 %.4f",
                         centerPos[i], polarity[i], cfg.servos[i].backlashPos);
             }
-            telemetry.addData("五点 u (前=0)", "右极%.4f | 右后%.4f | 正前%.4f | 左后%.4f | 左极%.4f",
-                    cfg.uRightLimit, cfg.uRearRight, cfg.uFront, cfg.uRearLeft, cfg.uLeftLimit);
+            telemetry.addData("五点 u (后=0)", "右极%.4f | 右前%.4f | 正后%.4f | 左前%.4f | 左极%.4f",
+                    cfg.uRightLimit, cfg.uFwdRight, cfg.uRear, cfg.uFwdLeft, cfg.uLeftLimit);
             telemetry.addLine("方向键上/下 选步骤 | A 进入该步 | B 直接脱力退出");
             telemetry.update();
             tickLights();
@@ -466,25 +466,25 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
     }
 
     /**
-     * Step 4: Synchronized 5-point landmark calibration with 0.50 = Straight FORWARD (正前).
+     * Step 4: Synchronized 5-point landmark calibration with 0.50 = Straight REAR (正后).
      * Pre-loads previously saved landmarks so operator sees old calibration and can tweak from there.
      * Returns 1 when all 5 confirmed, 0 to return to Menu, -1 on abort.
      */
     private int runStep4Landmarks(TurretServoDrive drive, TurretServoConfig cfg) throws InterruptedException {
         final String[] names = {
-                "1/5 正前中位 (0°)",
-                "2/5 偏左极限的正后 (+180°)",
+                "1/5 正后中位 (0°)",
+                "2/5 偏左极限的正前 (+180°)",
                 "3/5 最左极限 (约 +210°)",
-                "4/5 偏右极限的正后 (-180°)",
+                "4/5 偏右极限的正前 (-180°)",
                 "5/5 最右极限 (约 -210°)"
         };
         double[] bounds = cfg.safeLogicalUBounds();
         double uMin = bounds[0], uMax = bounds[1];
         double[] marks = {
-                cfg.uFront,
-                cfg.uRearLeft,
+                cfg.uRear,
+                cfg.uFwdLeft,
                 cfg.uLeftLimit,
-                cfg.uRearRight,
+                cfg.uFwdRight,
                 cfg.uRightLimit
         };
         boolean[] recorded = {
@@ -565,9 +565,9 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
                 warning = check;
             }
 
-            telemetry.addLine("【第 4/5 步】五点标定（0.50 = 正前 | 已加载旧值可微调）");
+            telemetry.addLine("【第 4/5 步】五点标定（0.50 = 正后 | 已加载旧值可微调）");
             telemetry.addData("当前标定点", "%s (旧值 %+.4f)", names[step], marks[step]);
-            telemetry.addData("同步偏移 u / 约估转角", "%+.4f  (约 %+.1f° 相对正前)",
+            telemetry.addData("同步偏移 u / 约估转角", "%+.4f  (约 %+.1f° 相对正后)",
                     currentU, currentU * RobotConfig.TURRET_FULL_STROKE_DEG);
             if (!warning.isEmpty()) telemetry.addLine(warning);
             telemetry.addData("各舵机输出", Arrays.toString(formatPositions(drive.lastPositions())));
@@ -580,12 +580,12 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
         }
 
         if (step < 5) return -1;
-        cfg.uFront = marks[0];
-        cfg.uRearLeft = marks[1];
+        cfg.uRear = marks[0];
+        cfg.uFwdLeft = marks[1];
         cfg.uLeftLimit = marks[2];
-        cfg.uRearRight = marks[3];
+        cfg.uFwdRight = marks[3];
         cfg.uRightLimit = marks[4];
-        smoothMoveLogicalU(drive, currentU, cfg.uFront, 0.70, "返回正前零位");
+        smoothMoveLogicalU(drive, currentU, cfg.uRear, 0.70, "返回正后中位");
         waitSeconds(0.25);
         return 1;
     }
@@ -667,15 +667,16 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
             }
 
             telemetry.addLine("【第 5/5 步】420° 云台旋转测试（含 0.20s 非线性跳变斜坡）");
-            telemetry.addData("状态 / 机械角 / 目标", "%s | φ=%+.1f° → %+.1f°%s",
+            telemetry.addData("状态 / 机械角(相对正后) / 目标", "%s | φ=%+.1f° → %+.1f°%s",
                     energized ? "使能" : "已脱力",
                     Math.toDegrees(phi), Math.toDegrees(rawTargetPhi),
                     ramp.isActive() ? " [0.2s斜坡中]" : "");
-            telemetry.addData("安全行程 / 逻辑 u", "%.1f° .. %.1f° | u=%+.4f",
+            telemetry.addData("炮口相对车头 / 逻辑 u", "%+.1f° | 行程 %.1f° .. %.1f° | u=%+.4f",
+                    Math.toDegrees(Maths.wrap(phi + Math.PI)),
                     Math.toDegrees(minPhi), Math.toDegrees(maxPhi), drive.lastLogicalU());
             telemetry.addData("各舵机输出", Arrays.toString(formatPositions(drive.lastPositions())));
-            telemetry.addLine("右摇杆横 / 左右键：连续旋转 | LB/RB：±90°斜坡跳变 | A：回正前0°");
-            telemetry.addLine("X：偏左正后+180° | Y：偏右正后-180° | 上/下：最左/最右极限 | R3：脱力 | L3/B：返回菜单");
+            telemetry.addLine("右摇杆横 / 左右键：连续旋转 | LB/RB：±90°斜坡跳变 | A：回正后0°");
+            telemetry.addLine("X：偏左正前+180° | Y：偏右正前-180° | 上/下：最左/最右极限 | R3：脱力 | L3/B：返回菜单");
             telemetry.update();
             tickLights();
             prev.copy(curr);
@@ -705,15 +706,15 @@ public final class TurretZeroCalibrationOpMode extends CalibrationOp {
     private static String validateLandmark(int step, double u, double[] marks) {
         switch (step) {
             case 0:
-                return Math.abs(u) <= 0.15 ? null : "正前偏移超出 ±0.15，请核对中位";
+                return Math.abs(u) <= 0.15 ? null : "正后偏移超出 ±0.15，请核对中位";
             case 1:
-                return u > marks[0] + 0.12 ? null : "偏左正后应明显大于正前 (> +0.12)";
+                return u > marks[0] + 0.12 ? null : "偏左正前应明显大于正后 (> +0.12)";
             case 2:
-                return u > marks[1] + 0.005 ? null : "最左极限应大于偏左正后 (+0.005 以上)";
+                return u > marks[1] + 0.005 ? null : "最左极限应大于偏左正前 (+0.005 以上)";
             case 3:
-                return u < marks[0] - 0.12 ? null : "偏右正后应明显小于正前 (< -0.12)";
+                return u < marks[0] - 0.12 ? null : "偏右正前应明显小于正后 (< -0.12)";
             case 4:
-                return u < marks[3] - 0.005 ? null : "最右极限应小于偏右正后 (-0.005 以下)";
+                return u < marks[3] - 0.005 ? null : "最右极限应小于偏右正前 (-0.005 以下)";
             default:
                 return null;
         }
