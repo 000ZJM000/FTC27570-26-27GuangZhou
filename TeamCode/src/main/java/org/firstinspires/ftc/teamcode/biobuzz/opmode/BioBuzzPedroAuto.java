@@ -41,7 +41,7 @@ import java.util.function.Supplier;
 
 @Autonomous(name = "BIOBUZZ Pedro 吸两组设三组2T", group = "BIOBUZZ")
 public class BioBuzzPedroAuto extends LinearOpMode {
-    enum AutoMode { TWO_GROUP_9_LEG, WAIT_SHOOT_PARK, DIRECT_PARK_FAR, DIRECT_PARK_NEAR }
+    enum AutoMode { TWO_GROUP_9_LEG, WAIT_SHOOT_PARK, DIRECT_PARK_FAR, DIRECT_PARK_NEAR, V2_2T4S }
 
     private static final double PINPOINT_PAUSE_SECONDS = 0.25;
     private static final long TIMEOUT_BRAKE_MS = 100;
@@ -59,8 +59,9 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         this.autoMode = autoMode;
     }
 
-    private boolean isDirectParkMode() {
-        return autoMode == AutoMode.DIRECT_PARK_FAR || autoMode == AutoMode.DIRECT_PARK_NEAR;
+    private boolean isRouteOnlyMode() {
+        return autoMode == AutoMode.DIRECT_PARK_FAR || autoMode == AutoMode.DIRECT_PARK_NEAR
+                || autoMode == AutoMode.V2_2T4S;
     }
 
     private String routeAsset() {
@@ -85,15 +86,16 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         String status;
         try (ControlLoop loop = new ControlLoop(hardwareMap)) {
             mechanisms = new Mechanisms(hardwareMap, telemetry, battery, pinpoint);
-            PedroRoute route = PedroRoute.load(hardwareMap.appContext.getAssets(), routeAsset());
+            PedroRoute route = autoMode == AutoMode.V2_2T4S ? PedroRoute.v2Route()
+                    : PedroRoute.load(hardwareMap.appContext.getAssets(), routeAsset());
             if (autoMode == AutoMode.TWO_GROUP_9_LEG && route.legs.size() != 9) {
                 throw new JSONException("机构流程需要 9 段 PP 路径");
             }
             if (autoMode == AutoMode.WAIT_SHOOT_PARK && route.legs.size() < 2) {
                 throw new JSONException("等待打预制 Park 流程至少需要 2 段 PP 路径");
             }
-            if (isDirectParkMode() && route.legs.isEmpty()) {
-                throw new JSONException("直接停靠流程至少需要 1 段 PP 路径");
+            if (isRouteOnlyMode() && route.legs.isEmpty()) {
+                throw new JSONException("纯路径流程至少需要 1 段 PP 路径");
             }
             mecanum = new PedroDrive(hardwareMap);
             mecanum.stop(true);
@@ -127,8 +129,8 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 }
                 telemetry.addData("FR / FL", mechanisms.frontStatus());
                 telemetry.addData("射击数据", mechanisms.shotMapStatus());
-                if (isDirectParkMode()) {
-                    telemetry.addData("模式", "直接停靠，FR/FL 全程保持初始化位置");
+                if (isRouteOnlyMode()) {
+                    telemetry.addData("模式", "纯路径运行，共 %d 段，FR/FL 保持初始化位置", route.legs.size());
                 }
                 telemetry.addData("起点 X / Y / 车头", "%.2f / %.2f in / %.0f°",
                         route.start.x(), route.start.y(), Math.toDegrees(route.start.heading()));
@@ -158,13 +160,13 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             if (!initAnchored || !pinpoint.positionValid) {
                 throw new IllegalStateException("Pinpoint 定位未就绪：" + pinpoint.status);
             }
-            boolean directPark = isDirectParkMode();
-            mechanisms.start(!directPark, directPark);
+            boolean routeOnly = isRouteOnlyMode();
+            mechanisms.start(!routeOnly, routeOnly);
             recordState(pinpoint, mechanisms);
             if (autoMode == AutoMode.WAIT_SHOOT_PARK) {
                 status = runWaitShootPark(route, follower, mecanum, localizer, loop, pinpoint, mechanisms);
-            } else if (directPark) {
-                status = runDirectPark(route, follower, mecanum, localizer, loop, pinpoint, mechanisms);
+            } else if (routeOnly) {
+                status = runRouteOnly(route, follower, mecanum, localizer, loop, pinpoint, mechanisms);
             } else {
                 status = runTwoGroupNineLeg(route, follower, mecanum, localizer, loop, pinpoint, mechanisms);
             }
@@ -181,8 +183,8 @@ public class BioBuzzPedroAuto extends LinearOpMode {
 
         while (!isStopRequested()) {
             pinpoint.update();
+            recordState(pinpoint, mechanisms);
             if (pinpoint.hasPositionAnchor()) {
-                RobotStateStorage.recordAutoPose(pinpoint.forward, pinpoint.left, pinpoint.heading);
                 telemetry.addData("Pinpoint 右 / 前 / 车头", "%.2f / %.2f 格 / %+.1f°",
                         -pinpoint.left / RobotConfig.TILE_MM, pinpoint.forward / RobotConfig.TILE_MM,
                         Math.toDegrees(pinpoint.heading));
@@ -191,15 +193,15 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             if (pinpoint.usingHubImu || pinpoint.hubFallbackEvents > 0 || pinpoint.hubImuMismatch()) {
                 telemetry.addData("Hub IMU 备援", pinpoint.hubImuSummary());
             }
-            telemetry.addData("自动接续", RobotStateStorage.hasAutoPose() && RobotStateStorage.hasTurretPhi()
-                    ? "已保存位姿与云台角度，可直接进手动" : "接续数据不完整");
+            telemetry.addData("自动接续", RobotStateStorage.hasAutoPose()
+                    ? "已保存位姿与航向，可直接进手动" : "接续数据不完整");
             telemetry.addLine(status);
             telemetry.update();
             sleep(50);
         }
     }
 
-    private String runDirectPark(PedroRoute route, Follower follower, PedroDrive mecanum,
+    private String runRouteOnly(PedroRoute route, Follower follower, PedroDrive mecanum,
                                  PedroPinpointLocalizer localizer, ControlLoop loop,
                                  PinpointPose pinpoint, Mechanisms mechanisms) throws InterruptedException {
         int timedOut = 0;
@@ -343,8 +345,16 @@ public class BioBuzzPedroAuto extends LinearOpMode {
     }
 
     private static void recordState(PinpointPose pinpoint, Mechanisms mechanisms) {
-        if (pinpoint != null && pinpoint.hasPositionAnchor()) {
-            RobotStateStorage.recordAutoPose(pinpoint.forward, pinpoint.left, pinpoint.heading);
+        if (pinpoint != null && pinpoint.headingUsable()) {
+            if (pinpoint.hasPositionAnchor()) {
+                RobotStateStorage.recordAutoPose(pinpoint.forward, pinpoint.left, pinpoint.heading);
+            } else if (RobotStateStorage.hasAutoPose()) {
+                RobotStateStorage.recordAutoPose(RobotStateStorage.autoForwardMm,
+                        RobotStateStorage.autoLeftMm, pinpoint.heading);
+            }
+            if (RobotStateStorage.hasAutoPose()) {
+                RobotStateStorage.autoHubImu = pinpoint.captureHubImuHandoff();
+            }
         }
         if (mechanisms != null && mechanisms.hasTurretPhi()) {
             RobotStateStorage.recordTurretPhi(mechanisms.turretPhi());

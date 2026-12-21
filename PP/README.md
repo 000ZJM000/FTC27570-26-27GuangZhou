@@ -1,6 +1,12 @@
 # Pedro 自动路线
 
-项目使用 PedroPathing 3.0.2，Autonomous 共有四套入口。四套路线 INIT 时优先加载 Control Hub 上 AutoTune 保存的 `pedro_foresight.json`，标定操作见 [上车指南](../BIOBUZZ-上车指南.md#pedro-autotune-底盘标定)。
+项目使用 PedroPathing 3.0.2。当前比赛入口为 **BIOBUZZ Pedro V2-2T4S**，使用 [V2-2T4S.pp.json](V2-2T4S.pp.json) 从 PP Visualizer 导出的 [Java 路线](../TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/opmode/V2TwoT4SPaths.java)。按顺序执行六段路径，射击、吸取及 FR/FL 机构保持空闲。起点为 (56.2522, 7.1172) in，航向 180°；完成后可直接切手动，保留 Pinpoint 位姿和 Hub IMU 航向对齐。
+
+INIT 优先加载 Control Hub 上 AutoTune 保存的 `pedro_foresight.json`，标定操作见 [上车指南](../BIOBUZZ-上车指南.md#pedro-autotune-底盘标定)。
+
+## 旧版路线（历史记录）
+
+以下四个入口的程序仍在项目中，原路线文件已移除。
 
 | Driver Station 名称 | 源文件 | 段数 | APK 路径 |
 | --- | --- | ---: | --- |

@@ -16,6 +16,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.YawPitchRollAngles;
 import org.firstinspires.ftc.teamcode.biobuzz.config.RobotConfig;
+import org.firstinspires.ftc.teamcode.biobuzz.config.RobotStateStorage.HubImuHandoff;
 import org.firstinspires.ftc.teamcode.biobuzz.core.BatteryVoltage;
 import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 
@@ -478,6 +479,22 @@ public final class PinpointPose {
     public boolean hubImuAvailable() { return hubImuAvailable; }
     public boolean hubImuReady() {
         return RobotConfig.ENABLE_HUB_IMU_BACKUP && hubImuAvailable && hubSynced && !hubImuMismatch;
+    }
+    public HubImuHandoff captureHubImuHandoff() {
+        if (!hubImuReady() || !headingUsable() || !Double.isFinite(hubYawOffset)) return null;
+        return new HubImuHandoff(hubYawOffset, configuredLogoDir, configuredUsbDir, hubImuVerified);
+    }
+
+    /** Restores the Auto field-heading alignment until live Pinpoint can take over. */
+    public void restoreHubImuHandoff(HubImuHandoff handoff) {
+        if (handoff == null || !RobotConfig.ENABLE_HUB_IMU_BACKUP || !hubImuAvailable
+                || handoff.logo != configuredLogoDir || handoff.usb != configuredUsbDir
+                || !Double.isFinite(handoff.yawOffset)) return;
+        hubYawOffset = handoff.yawOffset;
+        hubSynced = true;
+        hubImuVerified = handoff.verified;
+        anchored = true;
+        // Position still has to be accepted from a live Pinpoint read.
     }
     public boolean hubImuMismatch() { return hubImuMismatch; }
     public boolean hubImuVerified() { return hubImuVerified; }

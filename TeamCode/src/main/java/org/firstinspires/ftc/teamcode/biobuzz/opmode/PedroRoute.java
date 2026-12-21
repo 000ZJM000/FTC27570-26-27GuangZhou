@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,20 @@ public final class PedroRoute {
     private PedroRoute(Pose start, List<Leg> legs) {
         this.start = start;
         this.legs = legs;
+    }
+
+    /** PP Visualizer Java export, in the order and with the waits in V2-2T4S.pp.json. */
+    static PedroRoute v2Route() {
+        V2TwoT4SPaths paths = new V2TwoT4SPaths();
+        List<Leg> legs = Arrays.asList(
+                new Leg(paths.path1(), "射完吸花园", 0, 0),
+                new Leg(paths.path22(), "第2组前往", 0, 0),
+                new Leg(paths.path31(), "吸花-1直接射", 0, 0),
+                new Leg(paths.path42(), "吸花-2前往", 0, 0),
+                new Leg(paths.path5(), "第二组前往", 0, 0),
+                new Leg(paths.park(), "park", 0, 0)
+        );
+        return new PedroRoute(legs.get(0).path.get(0), legs);
     }
 
     public static PedroRoute load(AssetManager assets) throws IOException, JSONException {

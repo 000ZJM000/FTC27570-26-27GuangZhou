@@ -69,6 +69,9 @@ public final class BioBuzzTeleOp extends LinearOpMode {
         TaskServos taskServos = optional("FR/FL", () -> new TaskServos(hardwareMap));
         PinpointPose pose = new PinpointPose(hardwareMap, battery);
         pose.attachExisting();
+        if (RobotStateStorage.hasAutoPose()) {
+            pose.restoreHubImuHandoff(RobotStateStorage.autoHubImu);
+        }
         ShotSequence shot = new ShotSequence(turret, shooter, intake, true);
 
         RearStatusLed lights = RearStatusLed.open(hardwareMap);
@@ -551,9 +554,12 @@ public final class BioBuzzTeleOp extends LinearOpMode {
         pose.update();
         if (!poseInitialized && !pose.hasPositionAnchor() && pose.canAnchorPosition()) {
             if (RobotStateStorage.hasAutoPose()) {
-                if (pose.looksHardwareReset() && RobotStateStorage.autoPoseMovedFromOrigin()) {
+                if (pose.requiresReanchor()
+                        || (pose.looksHardwareReset() && RobotStateStorage.autoPoseMovedFromOrigin())) {
+                    double heading = pose.usingHubImu && pose.headingUsable()
+                            ? pose.heading : RobotStateStorage.autoHeadingRad;
                     return pose.anchor(RobotStateStorage.autoForwardMm, -RobotStateStorage.autoLeftMm,
-                            RobotStateStorage.autoHeadingRad);
+                            heading);
                 }
                 return pose.acceptCurrentHardwarePose();
             }
