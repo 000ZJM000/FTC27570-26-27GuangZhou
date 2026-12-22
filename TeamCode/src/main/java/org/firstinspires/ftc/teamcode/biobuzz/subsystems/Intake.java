@@ -17,9 +17,11 @@ public final class Intake {
     private final DcMotor motor;
     private final DcMotor roller;
     private boolean idleReverseEnabled = true;
+    private boolean chuteIdleEnabled = true;
     private double power;
     private double rollerPower;
     private boolean lastIntakePressed;
+    private boolean feedLogged;
     private double rollerForwardUntil = Double.NEGATIVE_INFINITY;
     private double shotOpenedAt = Double.NaN;
 
@@ -47,6 +49,13 @@ public final class Intake {
         idleReverseEnabled = enabled;
         if (!enabled && rollerPower != 0.0 && power == 0.0) {
             setRollerPower(0.0);
+        }
+    }
+
+    public void setChuteIdleEnabled(boolean enabled) {
+        chuteIdleEnabled = enabled;
+        if (!enabled && power > 0.0 && !Double.isFinite(shotOpenedAt) && !lastIntakePressed) {
+            setPower(0.0);
         }
     }
 
@@ -93,19 +102,27 @@ public final class Intake {
         double idleRoller = (idleReverseEnabled && idleMag > 1e-4)
                 ? -rollerSign * Maths.clip(idleMag, 0.0, 1.0) : 0.0;
 
+        double idleChute = chuteIdleEnabled ? Maths.clip(RobotConfig.INTAKE_IDLE_POWER, 0.0, 1.0) : 0.0;
         double targetChute;
         double targetRoller;
         if (reverseRequested) {
             targetChute = -Maths.clip(Math.abs(RobotConfig.INTAKE_REVERSE_POWER), 0.0, 1.0);
             targetRoller = rollerRev;
+            feedLogged = false;
         } else {
-            if (blockerOpen && shootPressed) {
-                if (power <= 0.0) RobotLog.ii("BioBuzzShot", "m-5 feed power %.2f", RobotConfig.FEED_POWER);
+            if (shootPressed) {
+                if (blockerOpen && !feedLogged) {
+                    RobotLog.ii("BioBuzzShot", "m-5 feed power %.2f", RobotConfig.FEED_POWER);
+                    feedLogged = true;
+                }
                 targetChute = Maths.clip(RobotConfig.FEED_POWER, 0.0, 1.0);
-            } else if (intakeRequested && !shootPressed) {
-                targetChute = Maths.clip(RobotConfig.INTAKE_POWER, 0.0, 1.0);
             } else {
-                targetChute = 0.0;
+                feedLogged = false;
+                if (intakeRequested) {
+                    targetChute = Maths.clip(RobotConfig.INTAKE_POWER, 0.0, 1.0);
+                } else {
+                    targetChute = idleChute;
+                }
             }
 
             if (Double.isFinite(shotOpenedAt)) {
@@ -128,6 +145,7 @@ public final class Intake {
         power = 0.0;
         rollerPower = 0.0;
         lastIntakePressed = false;
+        feedLogged = false;
         rollerForwardUntil = Double.NEGATIVE_INFINITY;
         shotOpenedAt = Double.NaN;
     }

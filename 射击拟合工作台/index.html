@@ -35,11 +35,13 @@
             <label><input id="extrapolate" type="checkbox"> 显示外推</label>
           </div>
         </header>
-        <canvas id="field" class="field" aria-label="俯视场地，实测点、不可达格与拟合射向"></canvas>
+        <canvas id="field" class="field" tabindex="0" aria-label="俯视场地，实测点、不可达格、拟合焦点、牵引点 L/R 与拟合射向。选中牵引点后可用方向键微调。"></canvas>
         <div class="legend">
           <span><i class="dot"></i>实测点</span>
           <span><i class="key-region"></i>测点包络</span>
           <span><i class="hatch"></i>不可达</span>
+          <span><i class="focus-dot"></i>拟合焦点</span>
+          <span><i class="pull-dot"></i>牵引点 L/R</span>
           <span class="rpm-legend"><span id="rpm-low">—</span><i class="spectrum"></i><span id="rpm-high">—</span> RPM</span>
         </div>
         <section class="probe" aria-label="查询位置">
@@ -70,6 +72,39 @@
             <label class="check"><input id="robust" type="checkbox" checked> 抗离群点拟合 (Huber)</label>
             <label class="check"><input id="directionalRpm" type="checkbox" checked> 方向 RPM 修正</label>
           </div>
+        </div>
+        <div class="focus-panel" id="focus-panel">
+          <div class="equation-label">
+            <span>交点牵引（双焦点）</span>
+            <div class="actions">
+              <label class="check"><input id="focusPullEnabled" type="checkbox"> 启用</label>
+              <label class="check"><input id="focusSymmetric" type="checkbox"> 左右对称</label>
+              <button id="snap-foci" class="plain" type="button">吸附焦点</button>
+              <button id="reset-foci" class="plain" type="button">重置</button>
+            </div>
+          </div>
+          <label class="slider-label focus-strength">
+            <span>牵引强度 <output id="focus-strength-value"></output></span>
+            <input id="focusPullStrength" type="range" min="0" max="100" step="1" aria-label="交点牵引强度">
+          </label>
+          <div class="focus-rows">
+            <div class="focus-row" data-side="left">
+              <span class="focus-badge left">L</span>
+              <label>右 <input id="left-focus-x" type="number" min="0" max="6" step="0.01" value="2.00"></label>
+              <label>前 <input id="left-focus-y" type="number" min="0" max="6" step="0.01" value="2.50"></label>
+              <button id="place-left-focus" type="button" class="plain focus-place-btn">点图放置 L</button>
+              <small id="left-focus-actual" class="focus-actual">—</small>
+            </div>
+            <div class="focus-row" data-side="right">
+              <span class="focus-badge right">R</span>
+              <label>右 <input id="right-focus-x" type="number" min="0" max="6" step="0.01" value="4.00"></label>
+              <label>前 <input id="right-focus-y" type="number" min="0" max="6" step="0.01" value="2.50"></label>
+              <button id="place-right-focus" type="button" class="plain focus-place-btn">点图放置 R</button>
+              <small id="right-focus-actual" class="focus-actual">—</small>
+            </div>
+          </div>
+          <p class="focus-hint">可拖动场地图上的 L / R 牵引点，或点“点图放置”后单击场地；强度 100 时锁定焦点位置，导出自动写入双半场 model / rightModel。</p>
+          <div id="focus-live" class="visually-hidden" aria-live="polite"></div>
         </div>
         <div class="equations">
           <div class="equation-label"><span>当前方程</span><button id="copy-equations" class="plain" type="button">复制</button></div>

@@ -23,9 +23,26 @@
   let blockedTiles = new Set();
   let recalAnchors = [];
   let feedbackTimer;
+  let activeFocus = null;
+  let placingFocus = null;
+  let dragState = null;
+  let suppressCanvasClick = false;
+  let liveClearTimer;
+
+  function checkedFocus(pair, fallback) {
+    if (!Array.isArray(pair) || pair.length !== 2) return [...fallback];
+    const x = Number.isFinite(pair[0]) ? clamp(pair[0], 0, 6) : fallback[0];
+    const y = Number.isFinite(pair[1]) ? clamp(pair[1], 0, 6) : fallback[1];
+    return [Number(x.toFixed(3)), Number(y.toFixed(3))];
+  }
 
   function checkedSettings(source = {}) {
     const value = (key, low, high) => Number.isFinite(source[key]) ? clamp(source[key], low, high) : fit.defaults[key];
+    const symmetric = typeof source.focusSymmetric === "boolean" ? source.focusSymmetric : fit.defaults.focusSymmetric;
+    const leftFocus = checkedFocus(source.leftFocus, fit.defaults.leftFocus);
+    const rightFocus = symmetric
+      ? [Number((6 - leftFocus[0]).toFixed(3)), leftFocus[1]]
+      : checkedFocus(source.rightFocus, fit.defaults.rightFocus);
     return {
       angleOrder: Math.round(value("angleOrder", -1, 2)),
       rpmOrder: Math.round(value("rpmOrder", 0, 3)),
@@ -33,8 +50,35 @@
       angleTrim: value("angleTrim", -45, 45),
       rpmTrim: value("rpmTrim", -1000, 1000),
       robust: typeof source.robust === "boolean" ? source.robust : fit.defaults.robust,
-      directionalRpm: typeof source.directionalRpm === "boolean" ? source.directionalRpm : fit.defaults.directionalRpm
+      directionalRpm: typeof source.directionalRpm === "boolean" ? source.directionalRpm : fit.defaults.directionalRpm,
+      focusPullEnabled: typeof source.focusPullEnabled === "boolean" ? source.focusPullEnabled : fit.defaults.focusPullEnabled,
+      focusSymmetric: symmetric,
+      focusPullStrength: Math.round(value("focusPullStrength", 0, 100)),
+      leftFocus,
+      rightFocus
     };
+  }
+
+  function focusStrengthLabel(strength) {
+    if (strength <= 0) return "0 (关闭)";
+    if (strength >= 100) return "100 (锁定)";
+    if (strength < 30) return strength + " (柔和)";
+    if (strength < 65) return strength + " (中等)";
+    return strength + " (强力)";
+  }
+
+  function announceFocus(text) {
+    const live = byId("focus-live");
+    if (!live) return;
+    live.textContent = text;
+    clearTimeout(liveClearTimer);
+    liveClearTimer = setTimeout(() => { live.textContent = ""; }, 1200);
+  }
+
+  function exportableProjectModel(m) {
+    if (!m) return { model: null, rightModel: null };
+    const { rightModel, ...leftOnly } = m;
+    return { model: leftOnly, rightModel: rightModel || null };
   }
 
   function normalizedPoint(point) {
@@ -80,9 +124,22 @@
 
   function syncControls() {
     for (const key of ["angleOrder", "rpmOrder", "angleTrim", "rpmTrim"]) byId(key).value = settings[key];
-    for (const key of ["robust", "directionalRpm"]) byId(key).checked = Boolean(settings[key]);
+    for (const key of ["robust", "directionalRpm", "focusPullEnabled", "focusSymmetric"]) {
+      byId(key).checked = Boolean(settings[key]);
+    }
     byId("ridge").value = Math.log10(settings.ridge);
     byId("ridge-value").textContent = "λ " + settings.ridge.toPrecision(3);
+    byId("focusPullStrength").value = settings.focusPullStrength;
+    byId("focus-strength-value").textContent = focusStrengthLabel(settings.focusPullStrength);
+    byId("left-focus-x").value = format(settings.leftFocus[0], 2);
+    byId("left-focus-y").value = format(settings.leftFocus[1], 2);
+    byId("right-focus-x").value = format(settings.rightFocus[0], 2);
+    byId("right-focus-y").value = format(settings.rightFocus[1], 2);
+    byId("right-focus-x").disabled = settings.focusSymmetric;
+    byId("right-focus-y").disabled = settings.focusSymmetric;
+    byId("place-left-focus").setAttribute("aria-pressed", String(placingFocus === "left"));
+    byId("place-right-focus").setAttribute("aria-pressed", String(placingFocus === "right"));
+    field.classList.toggle("focus-placing", Boolean(placingFocus));
   }
 
   function polynomial(poly) {
@@ -122,7 +179,12 @@
         : "") +
       "\nRPM = " + radial + dirExpr + trim(settings.rpmTrim) +
       "\nd = (r − " + format(r0, 4) + ")/" + format(sr, 4) +
-      (hasDir ? "，β = atan2(x − " + format(right, 3) + ", " + format(forward, 3) + " − y)" : "");
+      (hasDir ? "，β = atan2(x − " + format(right, 3) + ", " + format(forward, 3) + " − y)" : "") +
+      (model.rightModel
+        ? "\n[右半场独立焦点] goal = (" + format(model.rightModel.goal[0], 4) + ", " +
+          format(model.rightModel.goal[1], 4) + ")，offset = " +
+          signed(model.rightModel.goalOffsetDeg || 0, 3) + "°"
+        : "");
   }
 
   function updateFit(persist = false) {
@@ -153,6 +215,16 @@
     byId("rpm-low").textContent = format(rpmLow, 0);
     byId("rpm-high").textContent = format(rpmHigh, 0);
     byId("ridge-value").textContent = "λ " + settings.ridge.toPrecision(3);
+    byId("focus-strength-value").textContent = focusStrengthLabel(settings.focusPullStrength);
+    if (model) {
+      byId("left-focus-actual").textContent = "拟合 (" + format(model.goal[0], 2) + ", " + format(model.goal[1], 2) + ")";
+      const rg = model.rightModel ? model.rightModel.goal : [6 - model.goal[0], model.goal[1]];
+      byId("right-focus-actual").textContent = "拟合 (" + format(rg[0], 2) + ", " + format(rg[1], 2) + ")" +
+        (model.rightModel ? "" : " 镜像");
+    } else {
+      byId("left-focus-actual").textContent = "—";
+      byId("right-focus-actual").textContent = "—";
+    }
     renderTable();
     renderSelection();
     draw();
@@ -290,6 +362,40 @@
       const isSelected = point === selected;
       circle(ctx, sx(point.x), sy(point.y), isSelected ? 5.8 : 3.1,
         fit.usable(point) ? "#70e6cd" : "#a88d98", isSelected ? "#fff1c8" : "#13252c");
+    }
+    if (model) {
+      const leftActual = model.goal;
+      const rightActual = model.rightModel ? model.rightModel.goal : [6 - model.goal[0], model.goal[1]];
+      const drawCross = (gx, gy) => {
+        const px = sx(gx), py = sy(gy);
+        circle(ctx, px, py, 5, null, "#e6edf2aa");
+        segment(ctx, px - 7, py, px + 7, py, "#e6edf288", 1);
+        segment(ctx, px, py - 7, px, py + 7, "#e6edf288", 1);
+      };
+      drawCross(leftActual[0], leftActual[1]);
+      if (byId("mirror").checked || model.rightModel) drawCross(rightActual[0], rightActual[1]);
+
+      if (settings.focusPullEnabled || placingFocus) {
+        const handles = [
+          { side: "left", label: "L", pos: settings.leftFocus, target: leftActual, color: "#ff6b6b" },
+          { side: "right", label: "R", pos: settings.rightFocus, target: rightActual, color: "#ff9f5a" }
+        ];
+        for (const h of handles) {
+          const hx = sx(h.pos[0]), hy = sy(h.pos[1]);
+          const tx = sx(h.target[0]), ty = sy(h.target[1]);
+          ctx.setLineDash([4, 3]);
+          segment(ctx, hx, hy, tx, ty, h.color + "cc", 1.5);
+          ctx.setLineDash([]);
+          const isActive = activeFocus === h.side || placingFocus === h.side;
+          if (isActive) circle(ctx, hx, hy, 12, h.color + "30", h.color);
+          circle(ctx, hx, hy, 8.5, h.color + "44", h.color);
+          ctx.fillStyle = "#fff";
+          ctx.font = 'bold 10px Bahnschrift, "Microsoft YaHei UI", sans-serif';
+          ctx.textAlign = "center";
+          ctx.fillText(h.label, hx, hy + 3.5);
+        }
+        ctx.font = '12px Bahnschrift, "Microsoft YaHei UI", sans-serif';
+      }
     }
     ctx.setLineDash([3, 5]);
     segment(ctx, left, sy(query.y), sx(6), sy(query.y), "#92a9c26c");
@@ -482,6 +588,71 @@
       updateFit(true);
     });
   }
+  byId("focusPullEnabled").addEventListener("change", event => {
+    settings = checkedSettings({ ...settings, focusPullEnabled: event.target.checked });
+    if (!event.target.checked) placingFocus = null;
+    syncControls();
+    updateFit(true);
+  });
+  byId("focusSymmetric").addEventListener("change", event => {
+    settings = checkedSettings({ ...settings, focusSymmetric: event.target.checked });
+    syncControls();
+    updateFit(true);
+  });
+  byId("focusPullStrength").addEventListener("input", event => {
+    settings = checkedSettings({ ...settings, focusPullStrength: Number(event.target.value) });
+    byId("focus-strength-value").textContent = focusStrengthLabel(settings.focusPullStrength);
+    scheduleFit();
+  });
+  for (const [side, xId, yId] of [["left", "left-focus-x", "left-focus-y"], ["right", "right-focus-x", "right-focus-y"]]) {
+    const applyCoords = () => {
+      const x = byId(xId).valueAsNumber, y = byId(yId).valueAsNumber;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      const key = side === "left" ? "leftFocus" : "rightFocus";
+      settings = checkedSettings({ ...settings, [key]: [x, y] });
+      syncControls();
+      scheduleFit();
+    };
+    byId(xId).addEventListener("input", applyCoords);
+    byId(yId).addEventListener("input", applyCoords);
+  }
+  for (const [side, btnId] of [["left", "place-left-focus"], ["right", "place-right-focus"]]) {
+    byId(btnId).addEventListener("click", () => {
+      if (side === "right" && settings.focusSymmetric) {
+        settings = checkedSettings({ ...settings, focusSymmetric: false });
+      }
+      placingFocus = placingFocus === side ? null : side;
+      activeFocus = side;
+      syncControls();
+      draw();
+      if (placingFocus) message("请在场地图上单击放置" + (side === "left" ? "左" : "右") + "牵引点 " + (side === "left" ? "L" : "R") + "。");
+    });
+  }
+  byId("snap-foci").addEventListener("click", () => {
+    if (!model) return;
+    const lf = [Number(model.goal[0].toFixed(2)), Number(model.goal[1].toFixed(2))];
+    const rg = model.rightModel ? model.rightModel.goal : [6 - model.goal[0], model.goal[1]];
+    const rf = [Number(rg[0].toFixed(2)), Number(rg[1].toFixed(2))];
+    settings = checkedSettings({ ...settings, leftFocus: lf, rightFocus: rf });
+    syncControls();
+    updateFit(true);
+    message("已将 L / R 牵引点吸附到当前拟合焦点。");
+  });
+  byId("reset-foci").addEventListener("click", () => {
+    placingFocus = null;
+    activeFocus = null;
+    settings = checkedSettings({
+      ...settings,
+      focusPullEnabled: false,
+      focusSymmetric: false,
+      focusPullStrength: fit.defaults.focusPullStrength,
+      leftFocus: [...fit.defaults.leftFocus],
+      rightFocus: [...fit.defaults.rightFocus]
+    });
+    syncControls();
+    updateFit(true);
+    message("已重置双焦点牵引设置。");
+  });
   byId("auto-tune").addEventListener("click", () => {
     const tuned = fit.autoTune(points, settings, geometry);
     if (!tuned) return message("至少需要 4 个有效实测点才能自动寻优。");
@@ -508,7 +679,119 @@
     selected.weight = byId("edit-weight").valueAsNumber;
     updateFit(true);
   });
+  function pointerToFieldCoords(event) {
+    if (!fieldBounds) return null;
+    const rect = field.getBoundingClientRect();
+    const mx = event.clientX - rect.left, my = event.clientY - rect.top;
+    const { left, top, size, unit, sx, sy } = fieldBounds;
+    return {
+      mx, my,
+      inside: mx >= left && mx <= left + size && my >= top && my <= top + size,
+      x: clamp((mx - left) / unit, 0, 6),
+      y: clamp((top + size - my) / unit, 0, 6),
+      sx, sy
+    };
+  }
+
+  function hitTestFocus(mx, my) {
+    if (!fieldBounds || !(settings.focusPullEnabled || placingFocus)) return null;
+    const { sx, sy } = fieldBounds;
+    const dL = Math.hypot(sx(settings.leftFocus[0]) - mx, sy(settings.leftFocus[1]) - my);
+    const dR = Math.hypot(sx(settings.rightFocus[0]) - mx, sy(settings.rightFocus[1]) - my);
+    if (dL <= 14 && dL <= dR) return "left";
+    if (dR <= 14) return "right";
+    return null;
+  }
+
+  function moveFocusTo(side, x, y, commit = false) {
+    const clamped = [Number(clamp(x, 0, 6).toFixed(2)), Number(clamp(y, 0, 6).toFixed(2))];
+    if (side === "right" && settings.focusSymmetric) {
+      settings = checkedSettings({ ...settings, leftFocus: [Number((6 - clamped[0]).toFixed(2)), clamped[1]] });
+    } else if (side === "left") {
+      settings = checkedSettings({ ...settings, leftFocus: clamped });
+    } else {
+      settings = checkedSettings({ ...settings, rightFocus: clamped });
+    }
+    syncControls();
+    if (commit) updateFit(true);
+    else scheduleFit();
+  }
+
+  field.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    const info = pointerToFieldCoords(event);
+    if (!info || !info.inside) return;
+    if (placingFocus) {
+      const side = placingFocus;
+      placingFocus = null;
+      activeFocus = side;
+      settings = checkedSettings({ ...settings, focusPullEnabled: true });
+      moveFocusTo(side, info.x, info.y, true);
+      suppressCanvasClick = true;
+      announceFocus((side === "left" ? "左牵引点 L" : "右牵引点 R") + " 已放置。");
+      return;
+    }
+    const hit = hitTestFocus(info.mx, info.my);
+    if (!hit) return;
+    activeFocus = hit;
+    dragState = { side: hit, pointerId: event.pointerId, startX: info.mx, startY: info.my, moved: false };
+    field.setPointerCapture(event.pointerId);
+    field.classList.add("focus-dragging");
+  });
+
+  field.addEventListener("pointermove", event => {
+    const info = pointerToFieldCoords(event);
+    if (!info) return;
+    if (dragState && field.hasPointerCapture(event.pointerId)) {
+      if (!dragState.moved && Math.hypot(info.mx - dragState.startX, info.my - dragState.startY) >= 4) {
+        dragState.moved = true;
+      }
+      if (dragState.moved) {
+        moveFocusTo(dragState.side, info.x, info.y, false);
+      }
+      return;
+    }
+    const hoverHit = info.inside ? hitTestFocus(info.mx, info.my) : null;
+    field.classList.toggle("focus-hover", Boolean(hoverHit) && !placingFocus);
+  });
+
+  const endFocusDrag = event => {
+    if (!dragState) return;
+    const wasMoved = dragState.moved;
+    const side = dragState.side;
+    dragState = null;
+    field.classList.remove("focus-dragging");
+    if (wasMoved) {
+      suppressCanvasClick = true;
+      updateFit(true);
+      announceFocus((side === "left" ? "左牵引点 L" : "右牵引点 R") + " 已移动。");
+    } else {
+      draw();
+    }
+  };
+  field.addEventListener("lostpointercapture", endFocusDrag);
+  field.addEventListener("pointercancel", endFocusDrag);
+
+  field.addEventListener("keydown", event => {
+    if (!settings.focusPullEnabled || !activeFocus) return;
+    const step = event.shiftKey ? 0.01 : 0.05;
+    let dx = 0, dy = 0;
+    if (event.key === "ArrowLeft") dx = -step;
+    else if (event.key === "ArrowRight") dx = step;
+    else if (event.key === "ArrowUp") dy = step;
+    else if (event.key === "ArrowDown") dy = -step;
+    else return;
+    event.preventDefault();
+    const cur = activeFocus === "left" ? settings.leftFocus : settings.rightFocus;
+    moveFocusTo(activeFocus, cur[0] + dx, cur[1] + dy, true);
+    announceFocus((activeFocus === "left" ? "左牵引点 L" : "右牵引点 R") + " 已微调。");
+  });
+
   field.addEventListener("click", event => {
+    if (suppressCanvasClick) {
+      suppressCanvasClick = false;
+      return;
+    }
     if (!fieldBounds) return;
     const position = field.getBoundingClientRect(), mx = event.clientX - position.left, my = event.clientY - position.top;
     const { left, top, size, unit, sx, sy } = fieldBounds;
@@ -521,9 +804,13 @@
   byId("csv").addEventListener("click", saveCsv);
   byId("save").addEventListener("click", () => {
     if (!model) return message("至少需要一个参与拟合的实测点。");
-    download("shot_model.json", JSON.stringify({
-      version: 2, kind: "biobuzz-shot-model", points, baselinePoints, settings, geometry, model, equation: equationText(), stats
-    }, null, 2), "application/json");
+    const exported = exportableProjectModel(model);
+    const payload = {
+      version: 2, kind: "biobuzz-shot-model", points, baselinePoints, settings, geometry,
+      model: exported.model, equation: equationText(), stats
+    };
+    if (exported.rightModel) payload.rightModel = exported.rightModel;
+    download("shot_model.json", JSON.stringify(payload, null, 2), "application/json");
   });
   byId("copy-equations").addEventListener("click", async () => {
     const text = equationText() +

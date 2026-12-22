@@ -176,9 +176,10 @@ public final class PureHeadlessDriveOp extends LinearOpMode {
                 double l = Maths.deadband(-gamepad1.left_stick_x);
                 double rawTurn = Maths.deadband(-gamepad1.right_stick_x);
                 double limit = SPEED_CAPS[speedIdx];
+                double turnLimit = Math.min(limit, Maths.clip(RobotConfig.DRIVE_TURN_MAX_POWER, 0.10, 1.0));
                 double turn = (useTurnLinearity && turnLinearity.calibrated())
-                        ? turnLinearity.mapDuty(rawTurn, f, l, battery, limit)
-                        : Maths.clip(rawTurn * limit, -limit, limit);
+                        ? turnLinearity.mapDuty(rawTurn, f, l, battery, turnLimit)
+                        : Maths.clip(rawTurn, -1.0, 1.0) * turnLimit;
 
                 double effectiveTurn;
                 boolean actuallyHeadless = headless && activeHeadingValid;

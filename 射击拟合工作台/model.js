@@ -10,7 +10,12 @@
     angleTrim: 0,
     rpmTrim: 0,
     robust: true,
-    directionalRpm: true
+    directionalRpm: true,
+    focusPullEnabled: false,
+    focusSymmetric: false,
+    focusPullStrength: 35,
+    leftFocus: [2.0, 2.5],
+    rightFocus: [4.0, 2.5]
   };
   const codeNames = ["格心", "左后", "右后", "右前", "左前"];
   const defaultGeometry = { tileMm: 609.6, turretRightMm: 0, turretForwardMm: 0 };
@@ -194,6 +199,20 @@
     return Math.atan2(x - goal[0], goal[1] - y) / RAD;
   }
 
+  function focusOptions(targetFocus, strength) {
+    if (!Array.isArray(targetFocus) || targetFocus.length !== 2) return {};
+    const s = Number.isFinite(strength) ? clamp(strength, 0, 100) : 0;
+    if (s <= 0) return {};
+    const fx = Number.isFinite(targetFocus[0]) ? clamp(targetFocus[0], 0, 6) : 2.0;
+    const fy = Number.isFinite(targetFocus[1]) ? clamp(targetFocus[1], 0, 6) : 2.5;
+    if (s >= 99.5) return { fixedGoal: [fx, fy] };
+    return {
+      priorX: fx,
+      priorY: fy,
+      goalPenalty: 9.0 + Math.pow(10, s / 18)
+    };
+  }
+
   function fitGoal(points, options = {}) {
     const priorX = Number.isFinite(options.priorX) ? options.priorX : 2.0;
     const priorY = Number.isFinite(options.priorY) ? options.priorY : 2.5;
@@ -203,6 +222,36 @@
     const thetaPenalty = Number.isFinite(options.thetaPenalty) ? options.thetaPenalty : 0.01;
     const floorScale = Number.isFinite(options.huberFloor) ? options.huberFloor : 1.8;
     const observed = options.observed || (point => point.angle);
+    const useRobust = robust && points.length >= 4;
+
+    if (Array.isArray(options.fixedGoal) && options.fixedGoal.length === 2) {
+      const gx = clamp(options.fixedGoal[0], 0, 6);
+      const gy = clamp(options.fixedGoal[1], 0, 6);
+      let th0 = clamp(median(points.map(p => wrap(observed(p) - bearing(p.x, p.y, [gx, gy])))), -45, 45);
+      const outerSteps = useRobust ? 5 : 1;
+      let finalDelta = 1e9;
+      for (let irls = 0; irls < outerSteps; irls++) {
+        const res = points.map(p => wrap(observed(p) - (bearing(p.x, p.y, [gx, gy]) + th0)));
+        const delta = useRobust ? huberDelta(res, floorScale) : 1e9;
+        finalDelta = delta;
+        let num = thetaPenalty * priorTheta;
+        let den = thetaPenalty + 1e-6;
+        for (let i = 0; i < points.length; i++) {
+          const p = points[i];
+          const w = p.weight * (useRobust ? huberWeight(res[i], delta) : 1);
+          const diff = wrap(observed(p) - bearing(p.x, p.y, [gx, gy]));
+          num += w * diff;
+          den += w;
+        }
+        th0 = clamp(num / den, -45, 45);
+      }
+      const weights = points.map(p => {
+        if (!useRobust) return 1;
+        const e = wrap(observed(p) - (bearing(p.x, p.y, [gx, gy]) + th0));
+        return huberWeight(e, finalDelta);
+      });
+      return { goal: [gx, gy], goalOffsetDeg: th0, weights };
+    }
 
     let gx, gy;
     if (Array.isArray(options.seedGoal) && options.seedGoal.length === 2) {
@@ -219,7 +268,6 @@
     }
 
     let th0 = clamp(median(points.map(p => wrap(observed(p) - bearing(p.x, p.y, [gx, gy])))), -45, 45);
-    const useRobust = robust && points.length >= 4;
     const outerSteps = useRobust ? 4 : 1;
     let finalDelta = 1e9;
 
@@ -327,9 +375,32 @@
     });
   }
 
-  function fitFromCanonical(participating, settings, geometry, precomputedGoal = null) {
+  function toRightCanonicalList(points, geometry) {
+    const usableList = fitPoints(points);
+    const rawRight = usableList.filter(point => point.x >= 3);
+    if (rawRight.length >= 6) {
+      return rawRight.map(point => ({
+        ...point,
+        x: point.x + geometry.turretRightMm / geometry.tileMm,
+        y: point.y + geometry.turretForwardMm / geometry.tileMm,
+        angle: point.angle,
+        chassisX: point.x,
+        chassisY: point.y
+      }));
+    }
+    return toCanonicalList(points, geometry).map(point => ({
+      ...point,
+      x: 6 - point.x,
+      y: point.y,
+      angle: -point.angle,
+      chassisX: 6 - point.chassisX,
+      chassisY: point.chassisY
+    }));
+  }
+
+  function fitFromCanonical(participating, settings, geometry, precomputedGoal = null, goalOpts = null) {
     const robust = settings.robust !== false;
-    const { goal, goalOffsetDeg } = precomputedGoal || fitGoal(participating, { robust });
+    const { goal, goalOffsetDeg } = precomputedGoal || fitGoal(participating, { robust, ...(goalOpts || {}) });
     const ridge = Math.max(0.00001, Number.isFinite(settings.ridge) ? settings.ridge : defaults.ridge);
     const angleOrder = Number.isFinite(settings.angleOrder) ? Math.round(settings.angleOrder) : defaults.angleOrder;
     const rpmOrder = Number.isFinite(settings.rpmOrder) ? Math.round(settings.rpmOrder) : defaults.rpmOrder;
@@ -390,14 +461,49 @@
     const geometry = checkedGeometry(inputGeometry);
     const participating = toCanonicalList(points, geometry);
     if (participating.length === 0) return null;
-    return fitFromCanonical(participating, merged, geometry);
+    const leftOpts = merged.focusPullEnabled
+      ? focusOptions(merged.leftFocus, merged.focusPullStrength) : null;
+    const model = fitFromCanonical(participating, merged, geometry, null, leftOpts);
+
+    if (merged.focusPullEnabled) {
+      const lf = Array.isArray(merged.leftFocus) && merged.leftFocus.length === 2
+        ? [clamp(merged.leftFocus[0], 0, 6), clamp(merged.leftFocus[1], 0, 6)] : [2.0, 2.5];
+      const rf = merged.focusSymmetric
+        ? [6 - lf[0], lf[1]]
+        : (Array.isArray(merged.rightFocus) && merged.rightFocus.length === 2
+          ? [clamp(merged.rightFocus[0], 0, 6), clamp(merged.rightFocus[1], 0, 6)] : [4.0, 2.5]);
+      const mirrorDiff = Math.hypot(rf[0] - (6 - lf[0]), rf[1] - lf[1]);
+      const rawRightCount = fitPoints(points).filter(p => p.x >= 3).length;
+      if (mirrorDiff > 1e-4 || !merged.focusSymmetric || rawRightCount >= 6) {
+        const rightCanon = toRightCanonicalList(points, geometry);
+        const rightOpts = focusOptions(rf, merged.focusPullStrength);
+        model.rightModel = fitFromCanonical(rightCanon, merged, geometry, null, rightOpts);
+      }
+    }
+    return model;
   }
 
   function predict(model, x, y) {
     if (!model) return null;
-    const sign = x < 3 ? 1 : -1;
     const pivotX = x + model.geometry.turretRightMm / model.geometry.tileMm;
     const pivotY = y + model.geometry.turretForwardMm / model.geometry.tileMm;
+    if (x >= 3 && model.rightModel) {
+      const active = model.rightModel;
+      const offsetDeg = Number.isFinite(active.goalOffsetDeg) ? active.goalOffsetDeg : 0;
+      const angle = bearing(pivotX, pivotY, active.goal) + offsetDeg + evaluate(active.angular, pivotX, pivotY);
+      const radius = Math.hypot(pivotX - active.goal[0], pivotY - active.goal[1]);
+      const r = normalized(radius, active.speed.radius);
+      const polyRpm = active.speed.coefficients.reduceRight((sum, term) => sum * r + term, 0);
+      const dir = active.speed.directional;
+      let dirRpm = 0;
+      if (Array.isArray(dir) && dir.length === 2) {
+        const beta = Math.atan2(pivotX - active.goal[0], active.goal[1] - pivotY);
+        dirRpm = dir[0] * Math.cos(beta) + dir[1] * Math.sin(beta);
+      }
+      const rpm = polyRpm + dirRpm + (active.rpmTrim || 0);
+      return { angle: wrap(angle + (active.angleTrim || 0)), rpm: Math.max(0, Math.min(20000, rpm)) };
+    }
+    const sign = x < 3 ? 1 : -1;
     const localX = sign === 1 ? pivotX : 6 - pivotX;
     const offsetDeg = Number.isFinite(model.goalOffsetDeg) ? model.goalOffsetDeg : 0;
     const angle = bearing(localX, pivotY, model.goal) + offsetDeg + evaluate(model.angular, localX, pivotY);
@@ -455,9 +561,11 @@
     const robust = merged.robust !== false;
     const canonical = toCanonicalList(measured, geometry);
     const n = canonical.length;
+    const leftOpts = merged.focusPullEnabled
+      ? focusOptions(merged.leftFocus, merged.focusPullStrength) : null;
     const folds = canonical.map((heldOut, idx) => {
       const train = canonical.filter((_, j) => j !== idx);
-      const goalFit = fitGoal(train, { robust });
+      const goalFit = fitGoal(train, { robust, ...(leftOpts || {}) });
       return { raw: measured[idx], train, goalFit };
     });
 

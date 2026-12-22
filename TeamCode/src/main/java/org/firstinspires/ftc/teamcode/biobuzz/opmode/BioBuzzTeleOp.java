@@ -361,7 +361,8 @@ public final class BioBuzzTeleOp extends LinearOpMode {
 
                 double driveLimit = (RobotConfig.ENABLE_DRIVE_LOW_VOLT_CAP && battery.low())
                         ? BatteryVoltage.LOW_DRIVE_LIMIT : 1.0;
-                double turn = turnLinearity.mapDuty(cmdTurn, cmdF, cmdL, battery, driveLimit);
+                double turnLimit = Math.min(driveLimit, Maths.clip(RobotConfig.DRIVE_TURN_MAX_POWER, 0.10, 1.0));
+                double turn = turnLinearity.mapDuty(cmdTurn, cmdF, cmdL, battery, turnLimit);
                 double effective = 0;
                 if (drive != null) {
                     effective = field ? drive.field(cmdF, cmdL, turn, pose.heading - driverYawZero, driveLimit)

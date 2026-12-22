@@ -189,7 +189,7 @@ public final class Aiming {
         private boolean released;
         private boolean interrupted;
         private boolean feeding;
-        private boolean blocked, turretReady, speedReady, intakeReady;
+        private boolean blocked, turretReady, speedReady, intakeReady, chutePreheated;
         private boolean startupBlocked, rpmSettled, strictMode;
         private double rpmReadySince = Double.NaN;
         private double triggerHeldSince = Double.NaN;
@@ -274,8 +274,11 @@ public final class Aiming {
             } else {
                 speedReady = checkShot && (released || entrySpeedMet || fastEntryTimedOut);
             }
+            double preheatSec = Math.max(0.0, RobotConfig.CHUTE_PREHEAT_SECONDS);
+            chutePreheated = preheatSec <= 0.0
+                    || (Double.isFinite(triggerHeldSince) && now - triggerHeldSince >= preheatSec);
             intakeReady = intake != null && intake.readyToFeed();
-            return updateTrigger(triggerPressed, turretReady && intakeReady);
+            return updateTrigger(triggerPressed, turretReady && intakeReady && (released || chutePreheated));
         }
 
         public boolean isReleased() { return released; }
@@ -287,6 +290,7 @@ public final class Aiming {
             if (!turretReady) return "等待云台对准或停稳";
             if (!speedReady) return strictMode ? "等待飞轮从零达速稳态（±3.5%）" : "等待飞轮进入 −8% 至 +4.5% 转速区间";
             if (!intakeReady) return "供弹通道反转中";
+            if (!chutePreheated) return "等待通道预热";
             return null;
         }
 

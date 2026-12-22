@@ -91,12 +91,14 @@ public final class RobotConfig {
 
     // 2-motor intake/feed (m-5 chute + m-6 roller) & 4x positional servo turret V2 tuning
     public static double INTAKE_POWER = 0.8;
+    public static double INTAKE_IDLE_POWER = 0.60;
+    public static double CHUTE_PREHEAT_SECONDS = 0.18;
     public static double INTAKE_REVERSE_POWER = 0.8;
     public static double INTAKE_ROLLER_POWER = 0.8;
     public static double INTAKE_ROLLER_IDLE_REVERSE_POWER = 0.0;
     public static double INTAKE_ROLLER_REVERSE_POWER = 0.8;
     public static double INTAKE_ROLLER_HOLD_SECONDS = 5.0;
-    public static double INTAKE_ROLLER_SHOT_FORWARD_SECONDS = 0.30;
+    public static double INTAKE_ROLLER_SHOT_FORWARD_SECONDS = 0.45;
     public static boolean INTAKE_ROLLER_INVERT = false;
 
     public static double TURRET_FULL_SPEED_DEG_PER_SEC = 540.0;
@@ -144,6 +146,7 @@ public final class RobotConfig {
     public static boolean DRIVE_SLEW_ENABLED = false;
     public static boolean DRIVE_TELEOP_RAMP_ENABLED = true;
     public static double DRIVE_TELEOP_RAMP_SECONDS = 0.15;
+    public static double DRIVE_TURN_MAX_POWER = 0.80;
     public static boolean ENABLE_TURN_LINEARITY = true;
     public static double TURN_KS_SCALE = 0.55;
     public static double TURN_KS_BLEND_STICK = 0.20;

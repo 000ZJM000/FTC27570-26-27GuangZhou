@@ -220,10 +220,15 @@ public final class Drive {
 
         public double mapDuty(double stick, double forward, double left, BatteryVoltage battery, double maxPower) {
             if (stick == 0 || !Double.isFinite(stick)) return 0;
-            if (!RobotConfig.ENABLE_TURN_LINEARITY || !calibrated) return Maths.clip(stick, -maxPower, maxPower);
-            if (Math.abs(stick) >= 0.98) return Math.copySign(maxPower, stick);
-            double nominal = mapNominal(stick, forward, left);
-            return battery.duty(nominal, maxPower);
+            double limit = Maths.clip(maxPower, 0.0, 1.0);
+            if (limit <= 1e-4) return 0;
+            if (!RobotConfig.ENABLE_TURN_LINEARITY || !calibrated) {
+                return Maths.clip(stick, -1.0, 1.0) * limit;
+            }
+            if (limit >= 0.999 && Math.abs(stick) >= 0.98) return Math.copySign(limit, stick);
+            double scaledStick = Maths.clip(stick, -1.0, 1.0) * limit;
+            double nominal = mapNominal(scaledStick, forward, left);
+            return battery.duty(nominal, limit);
         }
 
         public String equation(int direction) {

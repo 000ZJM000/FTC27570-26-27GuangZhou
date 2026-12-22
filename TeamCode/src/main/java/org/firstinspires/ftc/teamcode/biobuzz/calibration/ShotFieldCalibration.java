@@ -60,6 +60,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
     private boolean hotSpinIdle = false;    // 默认松手停转（安全），副手 Y 可切持续热转（帧级同手动热态）
     private double lockedTurretAngle, spinupDeadline, feedSeconds, shotRpmAtRelease = Double.NaN;
     private double shotMinRpm = Double.NaN, shotEndRpm = Double.NaN;
+    private double nextRpmStickStep;
     private double loopHz;
     private ShotVectorField.Vector trial, pending;
     private String status = "选格、摆位、调速后扣 RT";
@@ -167,7 +168,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
 
             handleControls(currG1, prevG1, currG2, prevG2, now);
             updateTurretMotion(currG1, now, dt);
-            updateShootingLoop(currG1, now, dt);
+            updateShootingLoop(currG1, currG2, now, dt);
             updateLights();
 
             if (dashboard != null && now >= nextDashboard) {
@@ -228,9 +229,21 @@ public final class ShotFieldCalibration extends LinearOpMode {
             if (currG2.dpad_up && !prevG2.dpad_up) g2RpmStep += RobotConfig.G2_RPM_FINE_STEP;
             if (currG2.dpad_down && !prevG2.dpad_down) g2RpmStep -= RobotConfig.G2_RPM_FINE_STEP;
         }
+        // G1 RB/LB are dedicated to Intake (matching TeleOp); use G1 left stick Y for RPM adjustment.
         if (!currG1.start) {
-            if (currG1.left_bumper && !prevG1.left_bumper) g2RpmStep -= RobotConfig.G2_RPM_FINE_STEP;
-            if (currG1.right_bumper && !prevG1.right_bumper) g2RpmStep += RobotConfig.G2_RPM_FINE_STEP;
+            double rpmStick = -currG1.left_stick_y;
+            if (Math.abs(rpmStick) >= 0.55) {
+                if (now >= nextRpmStickStep) {
+                    double stepSize = currG1.left_trigger > TRIGGER_THRESHOLD
+                            ? RobotConfig.FLYWHEEL_RPM_STEP : RobotConfig.G2_RPM_FINE_STEP;
+                    g2RpmStep += Math.signum(rpmStick) * stepSize;
+                    nextRpmStickStep = now + 0.22;
+                }
+            } else if (Math.abs(rpmStick) < 0.35) {
+                nextRpmStickStep = 0.0;
+            }
+        } else {
+            nextRpmStickStep = 0.0;
         }
         if (g2RpmStep != 0) {
             targetRpm = Maths.clip(targetRpm + g2RpmStep, 0, maxRpm);
@@ -424,8 +437,12 @@ public final class ShotFieldCalibration extends LinearOpMode {
                 rpmLockEnabled ? "rpm-lock" : "fast-direct", hotSpinIdle ? "hot-spin" : "stop");
     }
 
-    private void updateShootingLoop(Gamepad currG1, double now, double dt) {
+    private void updateShootingLoop(Gamepad currG1, Gamepad currG2, double now, double dt) {
         boolean triggerPressed = !dataViewMode && !currG1.start && currG1.right_trigger > TRIGGER_THRESHOLD;
+        boolean intakeRequested = !dataViewMode && !currG1.start
+                && (currG1.right_bumper || (!currG2.start && currG2.right_trigger > TRIGGER_THRESHOLD));
+        boolean reverseRequested = !dataViewMode && !currG1.start
+                && (currG1.left_bumper || (!currG2.start && currG2.left_trigger > TRIGGER_THRESHOLD));
         boolean keepSpinning = hotSpinIdle && !dataViewMode
                 && flywheel.rpmCalibrated() && !flywheel.faulted() && targetRpm > 0;
         boolean idleWhenNotFiring = !keepSpinning || rpmLockEnabled;
@@ -433,11 +450,24 @@ public final class ShotFieldCalibration extends LinearOpMode {
         double settleSec = keepSpinning ? 0.0 : RPM_SETTLE_SECONDS;
         double strictTol = keepSpinning ? 0.0 : SPINUP_TOLERANCE;
         if (!shooting) {
-            shot.update(false, false, false, false, false, targetRpm, rpmLockEnabled, idleWhenNotFiring, true,
+            shot.update(false, reverseRequested, false, false, false, targetRpm, rpmLockEnabled, idleWhenNotFiring, true,
                     settleSec, stopWhenIdle, strictTol);
             flywheel.feed(false);
-            intake.set(false, false, false, false);
+            if (dataViewMode) {
+                intake.setChuteIdleEnabled(false);
+                intake.stop();
+            } else {
+                intake.setChuteIdleEnabled(true);
+                intake.setManual(intakeRequested, false, false, reverseRequested);
+            }
             blockerOpen = false;
+            return;
+        }
+        if (reverseRequested) {
+            finishShot(false, "已按 LB 反转取消试射", now);
+            intake.setChuteIdleEnabled(true);
+            intake.setManual(false, false, false, true);
+            cancelWaitRelease = true;
             return;
         }
         if (!triggerPressed) {
@@ -457,7 +487,8 @@ public final class ShotFieldCalibration extends LinearOpMode {
         boolean releaseShot = shot.update(true, false, false, false, false, targetRpm, rpmLockEnabled,
                 idleWhenNotFiring, true, settleSec, false, strictTol);
         boolean firing = flywheel.feed(releaseShot);
-        intake.set(false, triggerPressed, firing, false);
+        intake.setChuteIdleEnabled(true);
+        intake.setManual(intakeRequested, triggerPressed, firing, false);
         if (blockerOpen != firing) {
             RobotLog.ii("BioBuzzShot", "06 SB %s (rpm=%.0f target=%.0f turret=%+.2f deg)",
                     firing ? "opened" : "closed", flywheel.rpm(), targetRpm,
@@ -774,6 +805,13 @@ public final class ShotFieldCalibration extends LinearOpMode {
             telemetry.addData("飞轮 PID", "%s %.3f/%.3f/%.3f | %.0f Hz",
                     flywheel.pidSource(), gains[0], gains[1], gains[2], loopHz);
         }
+        if (intake != null && intake.hasRoller()) {
+            telemetry.addData("吸取滚筒 m-6", "%+.2f / RB 保持剩余 %.1f s（通道怠速 %.2f）",
+                    intake.rollerPower(), intake.manualHoldRemainingSeconds(), RobotConfig.INTAKE_IDLE_POWER);
+        } else if (intake != null) {
+            telemetry.addData("通道怠速 m-5", "%.2f（预热 %.2fs）",
+                    RobotConfig.INTAKE_IDLE_POWER, RobotConfig.CHUTE_PREHEAT_SECONDS);
+        }
         telemetry.addData("发射模式", "%s · %s（副手 X 切模式 / Y 切热转）",
                 rpmLockEnabled ? "锁飞轮转速 [同步手动R3]" : "高速直射 [同步手动默认]",
                 hotSpinIdle ? "持续热转" : "松手停转");
@@ -793,7 +831,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
         showVector("当前点已保存", point == null ? field.at(column, row) : field.at(point));
         if (point == null) showGrid();
         telemetry.addLine(point == null ? "方向键选格 | Back 四角精测 | L3 查看数据" : "方向键左/右换角 | Back 回格心 | L3 查看数据");
-        telemetry.addLine("右摇杆横/副手调云台 | LB/RB −/+25 | X 锁位/脱力 | R3 预瞄 | 副手 A回前 X切模式 Y切热转");
+        telemetry.addLine("RB 吸球 / LB 反转 | 左摇杆上下或副手上下调RPM | 右摇杆横/副手调云台 | X 锁位/脱力 | R3 预瞄");
         telemetry.addLine("按住 RT 锁台试射（高速直射同步手动默认）| A 保存 | Y 不可达 | B 取消");
         telemetry.addLine("START+X 删records/model JSON | START+Y 清旧v1 | START+Back 全清");
         telemetry.update();

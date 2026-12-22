@@ -67,6 +67,8 @@ canvas { display: block; width: 100%; background: #121b23; border-radius: 6px; c
 .legend .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--teal); }
 .legend .key-region { border: 1px dashed #86e8cf; background: #23473f; }
 .legend .hatch { background: repeating-linear-gradient(-45deg, #87595f 0 1px, #423037 1px 4px); }
+.legend .focus-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid #e6edf2; background: transparent; }
+.legend .pull-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid #ff6b6b; background: #ff6b6b33; }
 .legend .line { width: 15px; height: 2px; background: var(--blue); }
 .legend .spectrum { width: 49px; height: 6px; background: linear-gradient(90deg, #639cf3, #63ddcd, #f3c076); border-radius: 3px; }
 .probe { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--stroke); }
@@ -81,7 +83,25 @@ canvas { display: block; width: 100%; background: #121b23; border-radius: 6px; c
 .across { grid-column: 1/-1; }
 .slider-label > span { display: flex; justify-content: space-between; }
 .slider-label output { color: var(--teal); font-family: Consolas, monospace; }
-.equations, .selection { border-top: 1px solid var(--stroke); padding-top: 12px; margin-top: 15px; }
+.equations, .selection, .focus-panel { border-top: 1px solid var(--stroke); padding-top: 12px; margin-top: 15px; }
+.focus-panel { display: grid; gap: 8px; }
+.focus-strength > span { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; }
+.focus-strength output { color: var(--teal); font-family: Consolas, monospace; }
+.focus-rows { display: grid; gap: 6px; }
+.focus-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px; color: var(--muted); }
+.focus-row label { display: inline-flex; align-items: center; gap: 4px; }
+.focus-row input[type=number] { width: 64px; margin-top: 0; padding: 3px 6px; font-size: 12.5px; }
+.focus-badge { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; font-weight: 700; font-size: 11px; color: #10161c; }
+.focus-badge.left { background: #ff6b6b; }
+.focus-badge.right { background: #ff9f5a; }
+.focus-place-btn { border: 1px solid var(--stroke); border-radius: 5px; padding: 3px 7px; font-size: 12px; }
+.focus-place-btn[aria-pressed=true] { border-color: #ff6b6b; color: #ffd4d4; background: #4a2328; }
+.focus-actual { margin-left: auto; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.focus-hint { color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+.field.focus-dragging { cursor: grabbing; touch-action: none; -webkit-user-select: none; user-select: none; }
+.field.focus-hover { cursor: grab; -webkit-user-select: none; user-select: none; }
+.field.focus-placing { cursor: cell; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .equation-label { font-weight: 600; }
 .variables, .equations p, .selection p, .profile-panel header p, dialog p { color: var(--muted); font-size: 12px; }
 pre { margin: 7px 0; padding: 9px 10px; border-radius: 6px; background: #111a22; color: #b5ecdf;
