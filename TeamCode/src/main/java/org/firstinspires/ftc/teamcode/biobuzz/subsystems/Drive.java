@@ -209,7 +209,10 @@ public final class Drive {
             int base = stick > 0 ? 0 : 5;
             double s = Maths.clip(Math.abs(stick), 0, 1);
             double trans = Maths.clip((Math.abs(forward) + Math.abs(left)) / 0.35, 0, 1);
-            double ks = values[base] * (1 - 0.55 * trans);
+            double ksScale = Maths.clip(RobotConfig.TURN_KS_SCALE, 0.0, 1.0);
+            double blendWidth = Math.max(0.05, RobotConfig.TURN_KS_BLEND_STICK);
+            double ksRamp = Maths.clip(s / blendWidth, 0.0, 1.0);
+            double ks = values[base] * ksScale * ksRamp * (1 - 0.55 * trans);
             double c1 = values[base + 1], c2 = values[base + 2], c3 = values[base + 3];
             double nominal = Maths.clip(ks + s * (c1 + s * (c2 + s * c3)), 0, 1.25);
             return Math.copySign(nominal, stick);

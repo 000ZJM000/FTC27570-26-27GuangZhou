@@ -4,8 +4,8 @@ import org.firstinspires.ftc.teamcode.biobuzz.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 
 /**
- * Positional 420-degree turret kinematics models:
- * 1) {@link Range420}: hysteresis-preserving branch planner across the ~60 deg forward overlap.
+ * Positional ±180-degree (360-degree) turret kinematics models:
+ * 1) {@link Range420}: hysteresis-preserving branch planner with rear-seam protection.
  * 2) {@link NonlinearJumpRamp}: legacy C1 raised-cosine jump ramp helper.
  * 3) {@link VelocityRampLimiter}: second-order speed cap (80%) + 0.30s startup/braking/reversal ramp.
  */
@@ -15,10 +15,10 @@ public final class TurretModels {
     private TurretModels() {}
 
     /**
-     * Branch selector for a 420-degree forward-centered turret:
+     * Branch selector for a forward-centered ±180-degree (360-degree) turret:
      * phi = 0 is straight forward (正前); phi = +pi and -pi are both straight backward (正后).
-     * Keeps the active branch inside the ~60 deg rear overlap without unnecessary flipping,
-     * and triggers a clean 360-degree unwrap only at soft travel limits.
+     * Holds the active side near the rear seam without chattering, and triggers a clean 360-degree
+     * unwrap when crossing past the soft travel limit to the opposite side.
      */
     public static final class Range420 {
         private final double minPhi, maxPhi;

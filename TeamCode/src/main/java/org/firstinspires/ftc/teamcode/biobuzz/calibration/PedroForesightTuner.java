@@ -1,14 +1,18 @@
 package org.firstinspires.ftc.teamcode.biobuzz.calibration;
 
 import com.pedropathing.drivetrain.DrivePowers;
+import com.pedropathing.localization.Localizer;
+import com.pedropathing.localization.MotionState;
 import com.pedropathing.math.Pose;
 import com.pedropathing.math.Vector2D;
+import com.pedropathing.math.Velocity;
 import com.pedropathing.revhub.drivetrains.Mecanum;
 import com.pedropathing.tuning.autotune.Inputs;
 import com.pedropathing.tuning.autotune.Procedure;
 import com.pedropathing.tuning.autotune.Tuner;
 import com.pedropathing.tuning.autotune.TuningOpMode;
 import com.pedropathing.utils.Angle;
+import com.qualcomm.robotcore.util.RobotLog;
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.biobuzz.config.CalibrationStore;
 import org.firstinspires.ftc.teamcode.biobuzz.config.PedroConfig;
@@ -26,6 +30,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 
 import static com.pedropathing.utils.Utils.linearFit;
 import static com.pedropathing.utils.Utils.quadraticFit;
@@ -58,8 +63,12 @@ public final class PedroForesightTuner extends Procedure {
         Inputs.Field<Double> velocity = velocityInput.d("Velocity").withDefault(30.0);
         awaitInputs(velocityInput);
         double targetVelocity = positive(velocity.get(), "Deceleration test velocity");
-        if (targetVelocity >= Math.min(forwardVelocity, strafeVelocity)) {
-            abort("Deceleration target must be below both measured maximum velocities.");
+        double maxAllowedTarget = Math.max(5.0, 0.75 * Math.min(forwardVelocity, strafeVelocity));
+        if (targetVelocity >= maxAllowedTarget) {
+            RobotLog.ww("BioBuzzAutoTune",
+                    "Clamping deceleration target velocity %.1f -> %.1f in/s (min max vel=%.1f)",
+                    targetVelocity, maxAllowedTarget, Math.min(forwardVelocity, strafeVelocity));
+            targetVelocity = maxAllowedTarget;
         }
         double forwardDeceleration = runOpMode(new DecelerationStep(Axis.FORWARD, targetVelocity));
         double strafeDeceleration = runOpMode(new DecelerationStep(Axis.STRAFE, targetVelocity));
@@ -118,7 +127,7 @@ public final class PedroForesightTuner extends Procedure {
             return this == FORWARD ? pose.x() : pose.y();
         }
 
-        double velocity(PedroPinpointLocalizer localizer) {
+        double velocity(Localizer localizer) {
             switch (this) {
                 case FORWARD: return localizer.twist().toVector2D().x();
                 case STRAFE: return localizer.twist().toVector2D().y();
@@ -127,12 +136,100 @@ public final class PedroForesightTuner extends Procedure {
         }
     }
 
+    /** Robot-origin localizer for AutoTune so Pose.zero() maps directly to Pinpoint (0, 0, 0),
+     * with transient-loss dead-reckoning grace so single I2C bad reads never abort tuning. */
+    private static final class TunerLocalizer implements Localizer {
+        private static final double MM_PER_INCH = PedroPinpointLocalizer.MM_PER_INCH;
+        private static final double TRANSIENT_LOSS_GRACE_SECONDS = 1.0;
+        private final PinpointPose pinpoint;
+        private double estForwardMm, estLeftMm;
+        private double lastUpdateTime = Double.NaN;
+        private boolean lastSampleFresh;
+        private boolean inTransientLoss;
+
+        TunerLocalizer(PinpointPose pinpoint) {
+            this.pinpoint = pinpoint;
+        }
+
+        @Override public void setPose(Pose pose) {
+            if (!pinpoint.anchor(pose.x() * MM_PER_INCH, -pose.y() * MM_PER_INCH, pose.heading())
+                    || !pinpoint.positionValid) {
+                throw new IllegalStateException("Pinpoint 起点未就绪：" + pinpoint.status);
+            }
+            estForwardMm = pinpoint.forward;
+            estLeftMm = pinpoint.left;
+            lastUpdateTime = Maths.time();
+            lastSampleFresh = true;
+            inTransientLoss = false;
+        }
+
+        @Override public MotionState state() {
+            double fwdMm = (!Double.isFinite(lastUpdateTime) || pinpoint.positionValid) ? pinpoint.forward : estForwardMm;
+            double leftMm = (!Double.isFinite(lastUpdateTime) || pinpoint.positionValid) ? pinpoint.left : estLeftMm;
+            Pose pose = new Pose(fwdMm / MM_PER_INCH, leftMm / MM_PER_INCH, pinpoint.heading);
+            Velocity velocity = new Velocity(pinpoint.forwardVelocity / MM_PER_INCH,
+                    pinpoint.leftVelocity / MM_PER_INCH, pinpoint.yawRate);
+            return MotionState.ofVelocity(pose, velocity);
+        }
+
+        @Override public void update() {
+            double now = Maths.time();
+            double dt = Double.isFinite(lastUpdateTime) ? Maths.clip(now - lastUpdateTime, 0.0, 0.10) : 0.0;
+            lastUpdateTime = now;
+            if (sample()) {
+                if (inTransientLoss) {
+                    RobotLog.ii("BioBuzzAutoTune", "TunerLocalizer recovered from transient loss");
+                    inTransientLoss = false;
+                }
+                return;
+            }
+            if (pinpoint.recentlyLocated(TRANSIENT_LOSS_GRACE_SECONDS)) {
+                estForwardMm += pinpoint.forwardVelocity * dt;
+                estLeftMm += pinpoint.leftVelocity * dt;
+                if (!inTransientLoss) {
+                    inTransientLoss = true;
+                    RobotLog.ww("BioBuzzAutoTune",
+                            "TunerLocalizer transient hold (%s): dead-reckoning up to %.2fs",
+                            pinpoint.status, TRANSIENT_LOSS_GRACE_SECONDS);
+                }
+                return;
+            }
+            throw new IllegalStateException("Pinpoint 定位失效：" + pinpoint.status);
+        }
+
+        boolean sample() {
+            pinpoint.update();
+            lastSampleFresh = pinpoint.positionValid;
+            if (pinpoint.positionValid) {
+                estForwardMm = pinpoint.forward;
+                estLeftMm = pinpoint.left;
+                inTransientLoss = false;
+            }
+            return pinpoint.positionValid;
+        }
+
+        boolean freshSample() {
+            return lastSampleFresh;
+        }
+
+        String status() {
+            return pinpoint.status;
+        }
+
+        @Override public void reset() {
+            lastUpdateTime = Double.NaN;
+            lastSampleFresh = false;
+            inTransientLoss = false;
+            if (!pinpoint.startImu()) throw new IllegalStateException(pinpoint.status);
+        }
+    }
+
     /** AutoTune creates each step as a separate SDK OpMode; initialize and stop that hardware here. */
     private abstract static class MotionStep<T> extends TuningOpMode<T> {
         private final double timeout, travelLimit;
         private ControlLoop loop;
         private double startedAt, lastFrame, nextDisplay;
-        PedroPinpointLocalizer localizer;
+        TunerLocalizer localizer;
         Mecanum drivetrain;
 
         MotionStep(String name, String description, double timeout, double travelLimit) {
@@ -149,9 +246,12 @@ public final class PedroForesightTuner extends Procedure {
                 try {
                     drivetrain.stop(true);
                     PinpointPose pinpoint = new PinpointPose(hardwareMap);
-                    localizer = new PedroPinpointLocalizer(pinpoint);
-                    if (!pinpoint.startImu()) throw new IllegalStateException(pinpoint.status);
-                    double deadline = Maths.time() + 5;
+                    localizer = new TunerLocalizer(pinpoint);
+                    if (!pinpoint.startImu()) {
+                        sleep(100);
+                        if (!pinpoint.startImu()) throw new IllegalStateException(pinpoint.status);
+                    }
+                    double deadline = Maths.time() + 8.0;
                     while (!pinpoint.isReadyForAnchor()) {
                         checkStop();
                         if (Maths.time() >= deadline) throw new IllegalStateException("Pinpoint: " + pinpoint.status);
@@ -161,7 +261,7 @@ public final class PedroForesightTuner extends Procedure {
                     }
                     waitForStart();
                     checkStop();
-                    localizer.setPose(Pose.zero());
+                    anchorZeroAndConfirm(control);
                     startedAt = Maths.time();
                     nextDisplay = startedAt;
                     lastFrame = control.beginFrame();
@@ -180,6 +280,31 @@ public final class PedroForesightTuner extends Procedure {
             }
         }
 
+        private void anchorZeroAndConfirm(ControlLoop control) throws InterruptedException {
+            localizer.setPose(Pose.zero());
+            double deadline = Maths.time() + 0.60;
+            int reanchors = 0;
+            while (Maths.time() < deadline) {
+                checkStop();
+                sleep(20);
+                control.beginFrame();
+                if (localizer.sample() && localizer.pose().distance(Pose.zero()) <= 1.0) {
+                    return;
+                }
+                double elapsed = 0.60 - (deadline - Maths.time());
+                if ((reanchors == 0 && elapsed >= 0.20) || (reanchors == 1 && elapsed >= 0.40)) {
+                    reanchors++;
+                    localizer.setPose(Pose.zero());
+                }
+            }
+            Pose pose = localizer.pose();
+            String msg = String.format(Locale.ROOT,
+                    "Pinpoint zero anchor did not latch (x=%.2f in, y=%.2f in, h=%.1f deg, status=%s)",
+                    pose.x(), pose.y(), Math.toDegrees(pose.heading()), localizer.status());
+            RobotLog.ww("BioBuzzAutoTune", "%s", msg);
+            throw new IllegalStateException(msg);
+        }
+
         abstract T measure() throws InterruptedException;
 
         final double sample() throws InterruptedException {
@@ -187,10 +312,25 @@ public final class PedroForesightTuner extends Procedure {
             sleep(loop.remainingMillis(lastFrame));
             checkStop();
             lastFrame = loop.beginFrame();
-            if (lastFrame - startedAt > timeout) throw new IllegalStateException(name + " timed out");
+            if (lastFrame - startedAt > timeout) {
+                Pose p = localizer.pose();
+                Velocity v = localizer.velocity();
+                String msg = String.format(Locale.ROOT,
+                        "%s timed out (x=%.2f in, y=%.2f in, h=%.1f deg, vx=%.1f in/s, vy=%.1f in/s)",
+                        name, p.x(), p.y(), Math.toDegrees(p.heading()), v.vx, v.vy);
+                RobotLog.ww("BioBuzzAutoTune", "%s", msg);
+                throw new IllegalStateException(msg);
+            }
             localizer.update();
-            if (localizer.pose().distance(Pose.zero()) > travelLimit) {
-                throw new IllegalStateException(name + " exceeded the allowed travel distance");
+            double dist = localizer.pose().distance(Pose.zero());
+            if (dist > travelLimit) {
+                Pose p = localizer.pose();
+                Velocity v = localizer.velocity();
+                String msg = String.format(Locale.ROOT,
+                        "%s exceeded the allowed travel distance (dist=%.2f > %.2f in, x=%.2f, y=%.2f, h=%.1f deg, vx=%.1f, vy=%.1f)",
+                        name, dist, travelLimit, p.x(), p.y(), Math.toDegrees(p.heading()), v.vx, v.vy);
+                RobotLog.ww("BioBuzzAutoTune", "%s", msg);
+                throw new IllegalStateException(msg);
             }
             if (lastFrame >= nextDisplay) {
                 nextDisplay = lastFrame + 0.25;
@@ -200,6 +340,33 @@ public final class PedroForesightTuner extends Procedure {
                 telemetry.update();
             }
             return lastFrame;
+        }
+
+        final void checkDriveAxisSanity(Axis axis) {
+            if (axis != Axis.FORWARD && axis != Axis.STRAFE) return;
+            Pose pose = localizer.pose();
+            double along = axis.position(pose);
+            double cross = axis == Axis.FORWARD ? pose.y() : pose.x();
+            if (along < -8.0) {
+                drivetrain.stop(true);
+                String podConst = axis == Axis.FORWARD ? "RobotConfig.X_POD_DIRECTION" : "RobotConfig.Y_POD_DIRECTION";
+                String msg = String.format(Locale.ROOT,
+                        "%s detected negative travel (along=%.2f in, x=%.2f, y=%.2f, h=%.1f deg). "
+                                + "Check %s (likely reversed).",
+                        name, along, pose.x(), pose.y(), Math.toDegrees(pose.heading()), podConst);
+                RobotLog.ww("BioBuzzAutoTune", "%s", msg);
+                throw new IllegalStateException(msg);
+            }
+            if (Math.abs(cross) > 12.0 && Math.abs(along) < 3.0) {
+                drivetrain.stop(true);
+                String msg = String.format(Locale.ROOT,
+                        "%s detected large lateral drift with almost no forward progress "
+                                + "(along=%.2f in, cross=%.2f in, x=%.2f, y=%.2f, h=%.1f deg). "
+                                + "X/Y odometry pods may be swapped or chassis is veering sharply.",
+                        name, along, cross, pose.x(), pose.y(), Math.toDegrees(pose.heading()));
+                RobotLog.ww("BioBuzzAutoTune", "%s", msg);
+                throw new IllegalStateException(msg);
+            }
         }
 
         final void drive(Axis axis, double power, double correction) {
@@ -216,24 +383,34 @@ public final class PedroForesightTuner extends Procedure {
         private final double distance;
 
         VelocityStep(Axis axis, double distance) {
-            super("Max " + axis + " Velocity", "Drives " + distance + " in at full power.", 8, distance + 24);
+            super("Max " + axis + " Velocity", "Drives " + distance + " in at full power.", 8,
+                    Math.max(distance * 1.8, distance + 60.0));
             this.axis = axis;
             this.distance = distance;
         }
 
         @Override Double measure() throws InterruptedException {
             ArrayDeque<Double> velocities = new ArrayDeque<>();
+            double peakVel = 0.0;
             drive(axis, 1, 0);
             while (axis.position(localizer.pose()) < distance) {
                 sample();
-                velocities.addLast(Math.abs(axis.velocity(localizer)));
-                if (velocities.size() > 10) velocities.removeFirst();
+                checkDriveAxisSanity(axis);
+                if (localizer.freshSample()) {
+                    double v = Math.abs(axis.velocity(localizer));
+                    peakVel = Math.max(peakVel, v);
+                    velocities.addLast(v);
+                    if (velocities.size() > 10) velocities.removeFirst();
+                }
             }
             drivetrain.stop(false);
-            if (velocities.size() < 10) throw new IllegalStateException("Not enough velocity samples");
-            double total = 0;
-            for (double value : velocities) total += value;
-            return positive(total / velocities.size(), name);
+            if (velocities.size() >= 3) {
+                double total = 0;
+                for (double value : velocities) total += value;
+                return positive(total / velocities.size(), name);
+            }
+            if (peakVel > 1.0) return peakVel;
+            throw new IllegalStateException("Not enough velocity samples");
         }
     }
 
@@ -242,7 +419,7 @@ public final class PedroForesightTuner extends Procedure {
         private final double targetVelocity;
 
         DecelerationStep(Axis axis, double targetVelocity) {
-            super(axis + " Deceleration", "Accelerates to " + targetVelocity + " in/s, then coasts to a stop.", 12, 84);
+            super(axis + " Deceleration", "Accelerates to " + targetVelocity + " in/s, then coasts to a stop.", 12, 136.0);
             this.axis = axis;
             this.targetVelocity = targetVelocity;
         }
@@ -252,25 +429,41 @@ public final class PedroForesightTuner extends Procedure {
             double previousTime, previousVelocity;
             do {
                 previousTime = sample();
+                checkDriveAxisSanity(axis);
                 previousVelocity = axis.velocity(localizer);
             } while (previousVelocity < targetVelocity);
             drivetrain.stop(false);
 
+            double coastStartTime = previousTime;
+            double coastStartVel = Math.abs(previousVelocity);
+            double coastEndTime = previousTime;
+            double coastEndVel = coastStartVel;
             double accelerationSum = 0;
             int count = 0;
             while (Math.abs(previousVelocity) > 1) {
                 double time = sample();
                 double velocity = axis.velocity(localizer);
-                double dt = time - previousTime;
-                if (dt > 0) {
-                    accelerationSum += (previousVelocity - velocity) / dt;
-                    count++;
+                if (localizer.freshSample()) {
+                    double dt = time - previousTime;
+                    if (dt > 0) {
+                        accelerationSum += (previousVelocity - velocity) / dt;
+                        count++;
+                    }
+                    coastEndTime = time;
+                    coastEndVel = Math.abs(velocity);
+                    previousTime = time;
+                    previousVelocity = velocity;
                 }
-                previousTime = time;
-                previousVelocity = velocity;
             }
-            if (count < 2) throw new IllegalStateException("Not enough deceleration samples");
-            return positive(accelerationSum / count, name);
+            if (count >= 2 && Double.isFinite(accelerationSum) && accelerationSum > 0) {
+                return accelerationSum / count;
+            }
+            double totalDt = coastEndTime - coastStartTime;
+            double totalDv = coastStartVel - coastEndVel;
+            if (totalDt > 0.02 && totalDv > 1.0) {
+                return totalDv / totalDt;
+            }
+            throw new IllegalStateException("Not enough deceleration samples");
         }
     }
 
@@ -280,16 +473,43 @@ public final class PedroForesightTuner extends Procedure {
     }
 
     private static double[] brakingFit(List<double[]> samples) {
-        double[] coefficients = quadraticFit(samples);
-        if (!Maths.finite(coefficients) || (coefficients[0] <= 0 && coefficients[1] <= 0)) {
-            throw new IllegalStateException("Invalid braking model");
+        if (samples.isEmpty()) throw new IllegalStateException("Invalid braking model: no samples");
+        if (samples.size() >= 3) {
+            try {
+                double[] coefficients = quadraticFit(samples);
+                if (Maths.finite(coefficients) && (coefficients[0] > 0 || coefficients[1] > 0)) {
+                    double c0 = Math.max(0.0, coefficients[0]);
+                    double c1 = Math.max(0.0, coefficients[1]);
+                    if (c0 > 0 || c1 > 0) {
+                        if (coefficients[0] < 0 || coefficients[1] < 0) {
+                            // Ensure clamped model stays close to measured data; otherwise use linear fit.
+                            return linearBrakingFit(samples);
+                        }
+                        return new double[]{c0, c1};
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to constrained positive linear fit below.
+            }
         }
-        return coefficients;
+        return linearBrakingFit(samples);
+    }
+
+    private static double[] linearBrakingFit(List<double[]> samples) {
+        double sumVD = 0.0, sumVV = 0.0;
+        for (double[] s : samples) {
+            double v = Math.abs(s[0]);
+            double d = Math.abs(s[1]);
+            sumVD += v * d;
+            sumVV += v * v;
+        }
+        if (sumVV <= 1e-6) throw new IllegalStateException("Invalid braking model: degenerate velocities");
+        return new double[]{Math.max(1e-4, sumVD / sumVV), 0.0};
     }
 
     private static final class HeadingBrakingStep extends MotionStep<double[]> {
         HeadingBrakingStep() {
-            super("Heading Braking", "Spins in both directions at 12 different powers to identify braking.", 80, 36);
+            super("Heading Braking", "Spins in both directions at 12 different powers to identify braking.", 80, 72.0);
         }
 
         @Override double[] measure() throws InterruptedException {
@@ -307,7 +527,7 @@ public final class PedroForesightTuner extends Procedure {
                     totalHeading += Angle.normalizeSigned(heading - previousHeading);
                     previousHeading = heading;
                 }
-                double rate = positive(Math.abs(localizer.velocity().omega), "Heading braking velocity");
+                double rate = Math.abs(localizer.velocity().omega);
                 double brakeStart = totalHeading;
                 drive(Axis.HEADING, -0.001 * direction, 0);
                 start = Maths.time();
@@ -317,7 +537,13 @@ public final class PedroForesightTuner extends Procedure {
                     totalHeading += Angle.normalizeSigned(heading - previousHeading);
                     previousHeading = heading;
                 }
-                samples.add(new double[]{rate, Math.abs(totalHeading - brakeStart)});
+                double brakeDist = Math.abs(totalHeading - brakeStart);
+                if (Double.isFinite(rate) && rate >= 0.08 && brakeDist >= 0.005) {
+                    samples.add(new double[]{rate, brakeDist});
+                } else {
+                    RobotLog.ww("BioBuzzAutoTune", "Skipping degenerate heading braking trial %d (rate=%.3f, dist=%.4f)",
+                            trial, rate, brakeDist);
+                }
             }
             drivetrain.stop(false);
             return brakingFit(samples);
@@ -330,7 +556,7 @@ public final class PedroForesightTuner extends Procedure {
 
         TranslationalBrakingStep(Axis axis, double distance, double[] headingBraking, double headingP) {
             super(axis + " Braking", "Drives back and forth " + distance + " in at five powers. Leave space to coast.",
-                    90, distance + 36);
+                    90, Math.max(distance * 2.0, distance + 72.0));
             this.axis = axis;
             this.distance = distance;
             this.headingP = headingP;
@@ -346,20 +572,32 @@ public final class PedroForesightTuner extends Procedure {
                 double target = direction > 0 ? distance : returnDistance;
                 double power = trialPower(trial, 5, 0.3) * direction;
                 drive(axis, power, headingPower());
+                double lastFreshSpeed = 0.0;
                 do {
                     sample();
+                    if (localizer.freshSample()) {
+                        lastFreshSpeed = localizer.velocity().toVector2D().magnitude();
+                    }
                     drive(axis, power, headingPower());
                 } while (direction * (target - axis.position(localizer.pose())) > 0);
 
                 Vector2D start = localizer.pose().toVector2D();
-                double speed = positive(localizer.velocity().toVector2D().magnitude(), "Braking velocity");
+                double speed = localizer.freshSample()
+                        ? localizer.velocity().toVector2D().magnitude()
+                        : lastFreshSpeed;
                 double brakeStarted = Maths.time();
                 do {
                     double correction = headingPower();
                     drive(axis, -direction * (Math.abs(correction) + 0.001), correction);
                     sample();
                 } while (localizer.velocity().toVector2D().magnitude() > 0.25 && Maths.time() - brakeStarted < 7);
-                samples.add(new double[]{speed, localizer.pose().toVector2D().minus(start).magnitude()});
+                double brakeDist = localizer.pose().toVector2D().minus(start).magnitude();
+                if (Double.isFinite(speed) && speed >= 0.5 && brakeDist >= 0.05) {
+                    samples.add(new double[]{speed, brakeDist});
+                } else {
+                    RobotLog.ww("BioBuzzAutoTune", "Skipping degenerate %s braking trial %d (speed=%.2f, dist=%.3f)",
+                            axis, trial, speed, brakeDist);
+                }
                 drivetrain.stop();
                 double settle = Maths.time();
                 while (Maths.time() - settle < 1 && trial < 4) sample();
@@ -383,7 +621,7 @@ public final class PedroForesightTuner extends Procedure {
 
         SystemIdentificationStep(Axis axis) {
             super(axis + " Controller Tuner", "Applies a 0.4 power step for 1.2 seconds to identify controller gains.",
-                    5, axis == Axis.HEADING ? 24 : 48);
+                    5, axis == Axis.HEADING ? 48.0 : 120.0);
             this.axis = axis;
         }
 
@@ -395,26 +633,46 @@ public final class PedroForesightTuner extends Procedure {
             double elapsed;
             do {
                 elapsed = sample() - start;
-                times.add(elapsed);
-                velocities.add(Math.abs(axis.velocity(localizer)) / POWER);
+                if (localizer.freshSample()) {
+                    times.add(elapsed);
+                    velocities.add(Math.abs(axis.velocity(localizer)) / POWER);
+                }
             } while (elapsed < RUNTIME);
             drivetrain.stop(false);
-            if (velocities.size() < STEADY_SAMPLES) throw new IllegalStateException("Not enough system identification samples");
+            if (velocities.size() < 3) throw new IllegalStateException("Not enough system identification samples");
 
+            int steadyCount = Math.min(STEADY_SAMPLES, Math.max(3, velocities.size() / 3));
             double sum = 0;
-            for (int i = velocities.size() - STEADY_SAMPLES; i < velocities.size(); i++) sum += velocities.get(i);
-            double gain = positive(sum / STEADY_SAMPLES, "Steady-state velocity gain");
+            for (int i = velocities.size() - steadyCount; i < velocities.size(); i++) sum += velocities.get(i);
+            double gain = positive(sum / steadyCount, "Steady-state velocity gain");
             List<Double> x = new ArrayList<>(), y = new ArrayList<>();
             for (int i = 0; i < velocities.size(); i++) {
                 double velocity = velocities.get(i);
-                if (velocity >= 0.1 * gain && velocity <= 0.8 * gain) {
+                if (velocity >= 0.05 * gain && velocity <= 0.90 * gain) {
                     x.add(times.get(i));
                     y.add(Math.log(gain - velocity));
                 }
             }
-            if (x.size() < 2) throw new IllegalStateException("Not enough acceleration samples for " + name);
-            double[] fit = linearFit(x.toArray(new Double[0]), y.toArray(new Double[0]));
-            double tau = positive(-1.0 / fit[1], "Time constant");
+            double tau = Double.NaN;
+            if (x.size() >= 2) {
+                double[] fit = linearFit(x.toArray(new Double[0]), y.toArray(new Double[0]));
+                if (Double.isFinite(fit[1]) && fit[1] < -0.05) {
+                    tau = -1.0 / fit[1];
+                }
+            }
+            if (!Double.isFinite(tau) || tau <= 0.0) {
+                double threshold = 0.632 * gain;
+                for (int i = 0; i < velocities.size(); i++) {
+                    if (velocities.get(i) >= threshold) {
+                        tau = times.get(i);
+                        break;
+                    }
+                }
+                if (!Double.isFinite(tau) || tau <= 0.0) tau = 0.25;
+                tau = Maths.clip(tau, 0.03, 1.5);
+                RobotLog.ww("BioBuzzAutoTune", "%s SysId fallback tau=%.3fs (gain=%.2f, fitSamples=%d)",
+                        name, tau, gain, x.size());
+            }
             if (axis == Axis.HEADING) return new double[]{tau * 18.25 * 18.25 / gain};
             double kV = 1 / gain;
             return new double[]{tau * 10.2 * 10.2 / gain, tau * 6.2 * 6.2 / gain, kV, 0.85 * kV};

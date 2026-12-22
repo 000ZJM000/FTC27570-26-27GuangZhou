@@ -13,7 +13,7 @@ import org.firstinspires.ftc.teamcode.biobuzz.subsystems.TurretModels.VelocityRa
 
 /**
  * Pure direct-position 4x BYNX ULTRA servo turret controller (ST1..ST4).
- * Covers a forward-centered 420-degree active travel with overlap hysteresis, 360-degree unwrap,
+ * Covers a forward-centered ±180-degree (360-degree) active travel with rear-seam hysteresis, 360-degree unwrap,
  * 80% max speed cap, and 0.30s acceleration/braking/reversal velocity ramping.
  */
 public final class Turret {
@@ -187,8 +187,9 @@ public final class Turret {
 
         double goalRate = goalNumber == 0 ? 0.0 : Maths.clip(lineRate, -5.0, 5.0);
         double relativeRate = goalRate - pose.yawRate;
-        double lead = Maths.clip(relativeRate * RobotConfig.TURRET_SERVO_LEAD_SECONDS,
-                -Math.toRadians(8.0), Math.toRadians(8.0));
+        double leadRamp = Maths.clip((Math.abs(relativeRate) - 0.10) / 0.35, 0.0, 1.0);
+        double lead = Maths.clip(relativeRate * RobotConfig.TURRET_SERVO_LEAD_SECONDS * leadRamp,
+                -Math.toRadians(5.0), Math.toRadians(5.0));
         double desiredBore = Maths.wrap(worldBearing + yawTrim - pose.heading + lead);
 
         target = range.target(desiredBore, angle);

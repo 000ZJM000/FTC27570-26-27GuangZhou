@@ -105,7 +105,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 if (RobotStateStorage.hasAutoPose()) {
                     telemetry.addLine("<font color='#55ff99'>已继承自动阶段位姿与云台角度，直接 START</font>");
                 } else {
-                    telemetry.addLine("未检测到自动位姿：把车放出发角后 START（420° 绝对舵机无需手摆零位）");
+                    telemetry.addLine("未检测到自动位姿：把车放出发角后 START（±180° 绝对舵机无需手摆零位）");
                 }
                 telemetry.addData("INIT 舵机状态", initServosRelaxed
                         ? "已归初始位并全部 PWM 脱力"
@@ -132,7 +132,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 if (turret == null || !turret.calibrated()) {
                     telemetry.addData("云台", "先运行 01 云台舵机零点校准");
                 } else {
-                    telemetry.addData("云台", "420° 绝对舵机就绪（跨度 %.1f° | 接续 φ=%.1f°）",
+                    telemetry.addData("云台", "±180° 绝对舵机就绪（跨度 %.1f° | 接续 φ=%.1f°）",
                             Math.toDegrees(turret.span()),
                             Math.toDegrees(RobotStateStorage.hasTurretPhi() ? RobotStateStorage.turretLastPhiRad : 0.0));
                 }

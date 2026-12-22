@@ -134,7 +134,11 @@ public final class Aiming {
             double vf = cos * totalForwardRate - sin * totalRightRate;
             double vr = sin * totalForwardRate + cos * totalRightRate;
             double maxLead = Math.min(Math.max(450.0, RobotConfig.SOTM_MAX_LEAD_MM), Math.max(450.0, 0.75 * range));
-            double scaleFactor = Math.max(0.0, RobotConfig.SOTM_LEAD_SCALE);
+            double totalSpeed = Math.hypot(totalForwardRate, totalRightRate);
+            double minSpeed = Math.max(0.0, RobotConfig.SOTM_MIN_SPEED_MM_S);
+            double speedBlend = minSpeed <= 1e-3 ? 1.0
+                    : Maths.clip((totalSpeed - 0.5 * minSpeed) / minSpeed, 0.0, 1.0);
+            double scaleFactor = Math.max(0.0, RobotConfig.SOTM_LEAD_SCALE) * speedBlend;
             double flight = flightTime(range);
             double leadRight = 0, leadForward = 0;
             for (int iter = 0; iter < 2; iter++) {

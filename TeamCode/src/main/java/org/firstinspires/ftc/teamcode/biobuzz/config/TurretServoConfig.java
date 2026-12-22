@@ -8,7 +8,7 @@ import org.json.JSONObject;
 
 /**
  * Shared JSON calibration schema for the 4x BYNX ULTRA positional servo turret (ST1..ST4).
- * Mechanical geometry: 180 deg servo stroke x 1:2.7 speed-up = 486 deg full travel, active 420 deg.
+ * Mechanical geometry: 180 deg servo stroke x 1:2.7 speed-up = 486 deg full travel, active 360 deg (±180 deg).
  * Center 0.50 corresponds to straight FORWARD (phi = 0, 正前); CCW/left is positive.
  */
 public final class TurretServoConfig {
@@ -70,12 +70,13 @@ public final class TurretServoConfig {
     public boolean step4Done = false;
     public final ServoCalib[] servos = new ServoCalib[COUNT];
 
-    // 5-point logical synchronized offset u relative to each servo's centerPos (phi = 0 is straight forward 正前).
+    // Logical synchronized offset u relative to each servo's centerPos (phi = 0 is straight forward 正前).
+    // Active travel is strictly capped to ±180 deg (uRearRight .. uRearLeft); uLeftLimit/uRightLimit kept for legacy JSON compatibility.
     public double uFront = 0.0;
     public double uRearLeft = 180.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
     public double uRearRight = -180.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
-    public double uLeftLimit = 210.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
-    public double uRightLimit = -210.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
+    public double uLeftLimit = 180.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
+    public double uRightLimit = -180.0 / RobotConfig.TURRET_FULL_STROKE_DEG;
 
     private TurretServoConfig() {
         for (int i = 0; i < COUNT; i++) {
@@ -199,11 +200,11 @@ public final class TurretServoConfig {
     }
 
     public double phiLeftMaxRad() {
-        return Math.PI + Math.max(0.0, (uLeftLimit - uRearLeft) / posPerRadLeft());
+        return Math.PI;
     }
 
     public double phiRightMinRad() {
-        return -Math.PI - Math.max(0.0, (uRearRight - uRightLimit) / posPerRadRight());
+        return -Math.PI;
     }
 
     public double totalSpanRad() {
@@ -217,13 +218,13 @@ public final class TurretServoConfig {
         double u = clamped >= 0.0
                 ? uFront + clamped * posPerRadLeft()
                 : uFront + clamped * posPerRadRight();
-        return Maths.clip(u, uRightLimit, uLeftLimit);
+        return Maths.clip(u, uRearRight, uRearLeft);
     }
 
     /** Inverse piecewise-linear map from logical servo delta u to mechanical turret angle phi (rad). */
     public double logicalUToPhi(double u) {
         if (!Double.isFinite(u)) return 0.0;
-        double clamped = Maths.clip(u, uRightLimit, uLeftLimit);
+        double clamped = Maths.clip(u, uRearRight, uRearLeft);
         double phi = clamped >= uFront
                 ? (clamped - uFront) / posPerRadLeft()
                 : (clamped - uFront) / posPerRadRight();
@@ -266,10 +267,10 @@ public final class TurretServoConfig {
 
     public boolean landmarksValid() {
         return Maths.finite(uFront, uRearLeft, uRearRight, uLeftLimit, uRightLimit)
-                && uRightLimit < uRearRight - 0.005
+                && uRightLimit <= uRearRight + 1e-6
                 && uRearRight < uFront - 0.12
                 && uFront < uRearLeft - 0.12
-                && uRearLeft < uLeftLimit - 0.005;
+                && uRearLeft <= uLeftLimit + 1e-6;
     }
 
     public boolean isValid() {

@@ -144,7 +144,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 telemetry.addData("终点 X / Y / 车头", "%.2f / %.2f in / %.0f°",
                         end.x(), end.y(), Math.toDegrees(end.heading()));
                 telemetry.addLine("PP 场地图角度 | 0° 朝右 · 90° 朝上 · 180° 朝左 · 270° 朝下");
-                telemetry.addLine("保持底盘静止（云台 420° 绝对舵机无需手摆寻零）后 START");
+                telemetry.addLine("保持底盘静止（云台 ±180° 绝对舵机无需手摆寻零）后 START");
                 telemetry.update();
                 sleep(25);
             }

@@ -31,7 +31,7 @@ public final class PinpointPose {
     private static final double POSITION_GRACE = 0.25;
     private static final double SET_POSE_GRACE_SECONDS = 0.15;
     private static final double RESET_MIN_WAIT_SECONDS = 0.35;
-    private static final double READ_RETRY_SECONDS = 0.05;
+    private static final double READ_RETRY_SECONDS = 0.015;
     private static final double MAX_READ_RETRY_SECONDS = 0.50;
     private static final double BULK_SCOPE_RETRY_SECONDS = 2.0;
     private static final double MAX_YAW_RATE = 18.0;

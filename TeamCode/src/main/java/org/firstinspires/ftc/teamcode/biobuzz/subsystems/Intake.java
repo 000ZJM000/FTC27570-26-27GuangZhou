@@ -89,8 +89,9 @@ public final class Intake {
         double rollerSign = RobotConfig.INTAKE_ROLLER_INVERT ? -1.0 : 1.0;
         double rollerFwd = rollerSign * Maths.clip(Math.abs(RobotConfig.INTAKE_ROLLER_POWER), 0.0, 1.0);
         double rollerRev = -rollerSign * Maths.clip(Math.abs(RobotConfig.INTAKE_ROLLER_REVERSE_POWER), 0.0, 1.0);
-        double idleRoller = idleReverseEnabled
-                ? -rollerSign * Maths.clip(Math.abs(RobotConfig.INTAKE_ROLLER_IDLE_REVERSE_POWER), 0.0, 1.0) : 0.0;
+        double idleMag = Math.abs(RobotConfig.INTAKE_ROLLER_IDLE_REVERSE_POWER);
+        double idleRoller = (idleReverseEnabled && idleMag > 1e-4)
+                ? -rollerSign * Maths.clip(idleMag, 0.0, 1.0) : 0.0;
 
         double targetChute;
         double targetRoller;

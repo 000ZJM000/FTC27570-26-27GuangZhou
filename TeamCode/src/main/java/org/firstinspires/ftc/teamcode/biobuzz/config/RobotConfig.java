@@ -33,7 +33,7 @@ public final class RobotConfig {
     public static final String HUB_IMU = "imu";
     public static final String REAR_STATUS_LED = "LED";
 
-    // 4x BYNX ULTRA Standard Positional Servos (ST1..ST4, 180 deg servo x 1:2.7 speed-up = 486 deg, active 420 deg)
+    // 4x BYNX ULTRA Standard Positional Servos (ST1..ST4, 180 deg servo x 1:2.7 speed-up = 486 deg, active 360 deg (±180 deg, forward-centered))
     public static final String[] TURRET_SERVOS = {"ST1", "ST2", "ST3", "ST4"};
     public static final double TURRET_PWM_MIN_US = 500.0;
     public static final double TURRET_PWM_MAX_US = 2500.0;
@@ -41,7 +41,7 @@ public final class RobotConfig {
     public static final double TURRET_SERVO_STROKE_DEG = 180.0;
     public static final double TURRET_GEAR_SPEEDUP = 2.7;
     public static final double TURRET_FULL_STROKE_DEG = TURRET_SERVO_STROKE_DEG * TURRET_GEAR_SPEEDUP; // 486.0 deg
-    public static final double TURRET_USABLE_SPAN_DEG = 420.0;
+    public static final double TURRET_USABLE_SPAN_DEG = 360.0;
     public static final double TILE_MM = 609.6;
     public static final double ROBOT_WIDTH_MM = 356.0;
     public static final double ROBOT_LENGTH_MM = 443.0;
@@ -62,9 +62,9 @@ public final class RobotConfig {
     public static final UsbFacingDirection HUB_USB_FACING = UsbFacingDirection.UP;
 
     // X must count up forward and Y must count up left.
-    public static final EncoderDirection X_POD_DIRECTION = EncoderDirection.REVERSED;
-    public static final EncoderDirection Y_POD_DIRECTION = EncoderDirection.REVERSED;
-    public static final double TURRET_MARGIN = Math.toRadians(4);
+    public static final EncoderDirection X_POD_DIRECTION = EncoderDirection.FORWARD;
+    public static final EncoderDirection Y_POD_DIRECTION = EncoderDirection.FORWARD;
+    public static final double TURRET_MARGIN = Math.toRadians(2);
     public static final double FLYWHEEL_MAX_POWER = 1.0;
     public static final double FLYWHEEL_RAMP = 2.5;
     public static final double FLYWHEEL_TARGET_MAX_DUTY = 0.96;
@@ -93,7 +93,7 @@ public final class RobotConfig {
     public static double INTAKE_POWER = 0.8;
     public static double INTAKE_REVERSE_POWER = 0.8;
     public static double INTAKE_ROLLER_POWER = 0.8;
-    public static double INTAKE_ROLLER_IDLE_REVERSE_POWER = 0.4;
+    public static double INTAKE_ROLLER_IDLE_REVERSE_POWER = 0.0;
     public static double INTAKE_ROLLER_REVERSE_POWER = 0.8;
     public static double INTAKE_ROLLER_HOLD_SECONDS = 5.0;
     public static double INTAKE_ROLLER_SHOT_FORWARD_SECONDS = 0.30;
@@ -105,7 +105,7 @@ public final class RobotConfig {
     public static double TURRET_SPEED_RAMP_SECONDS = 0.30;
     public static double TURRET_NONLINEAR_RAMP_SECONDS = 0.30;
     public static double TURRET_NONLINEAR_JUMP_DEG = 5.0;
-    public static double TURRET_SERVO_LEAD_SECONDS = 0.035;
+    public static double TURRET_SERVO_LEAD_SECONDS = 0.012;
     public static double TURRET_SETTLE_SECONDS = 0.06;
     public static double TURRET_SETTLE_DEG_PER_SEC = 540.0;
 
@@ -117,7 +117,8 @@ public final class RobotConfig {
     public static double FLIGHT_FAR_SECONDS = 0.78;
     public static double BRAKE_FORWARD_MM_S2 = 2800.0;
     public static double BRAKE_SIDE_MM_S2 = 2000.0;
-    public static double SOTM_LEAD_SCALE = 1.0;
+    public static double SOTM_LEAD_SCALE = 0.55;
+    public static double SOTM_MIN_SPEED_MM_S = 140.0;
     public static double SOTM_MAX_LEAD_MM = 1350.0;
 
     // Optional per-half shooting offsets (degrees / RPM, added after half-field mirroring)
@@ -128,7 +129,7 @@ public final class RobotConfig {
 
     public static double FLYWHEEL_TARGET_RPM = 3100.0;
     public static double FLYWHEEL_RPM_STEP = 100.0;
-    public static double FEED_POWER = 0.8;
+    public static double FEED_POWER = 1.0;
     public static double FLYWHEEL_INTEGRAL_LIMIT = 0.08;
     public static double FLYWHEEL_INTEGRAL_ZONE_RPM = 140.0;
     public static double FLYWHEEL_OVERSPEED_COAST_RPM = 85.0;
@@ -144,6 +145,8 @@ public final class RobotConfig {
     public static boolean DRIVE_TELEOP_RAMP_ENABLED = true;
     public static double DRIVE_TELEOP_RAMP_SECONDS = 0.15;
     public static boolean ENABLE_TURN_LINEARITY = true;
+    public static double TURN_KS_SCALE = 0.55;
+    public static double TURN_KS_BLEND_STICK = 0.20;
 
     // Gamepad 2 tuning step sizes
     public static double G2_RPM_FINE_STEP = 25.0;
