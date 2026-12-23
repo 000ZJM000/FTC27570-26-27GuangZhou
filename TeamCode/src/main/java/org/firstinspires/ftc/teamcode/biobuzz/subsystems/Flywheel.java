@@ -302,7 +302,7 @@ public final class Flywheel {
         }
         double deadbandRpm = Math.max(10.0, RobotConfig.FLYWHEEL_RECOVERY_DEADBAND_RPM);
         double fullBoostRpm = Math.max(deadbandRpm + 20.0, RobotConfig.FLYWHEEL_RECOVERY_FULL_RPM);
-        boolean recovering = recoveryBoostEnabled && !coldStarting
+        boolean recovering = RobotConfig.FLYWHEEL_RECOVERY_BOOST_ENABLED && recoveryBoostEnabled && !coldStarting
                 && RobotConfig.FLYWHEEL_RECOVERY_FULL_RPM > 0 && errorRpm > deadbandRpm;
         double effectiveAccel = (recovering && acceleration > 0) ? 0.0 : acceleration;
         boolean allowIntegral = !coldStarting && intLimit > 0 && Math.abs(errorRpm) <= iZoneRpm;

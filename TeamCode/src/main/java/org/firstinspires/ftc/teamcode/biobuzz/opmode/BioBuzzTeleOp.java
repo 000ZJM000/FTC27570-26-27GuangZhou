@@ -85,7 +85,6 @@ public final class BioBuzzTeleOp extends LinearOpMode {
             } else if (turret != null) {
                 turret.teachingMode(true);
             }
-            lights.show(RearStatusLed.State.INIT);
 
             boolean poseInitialized = false;
             double initRelaxDeadline = Maths.time() + 0.65;
@@ -127,7 +126,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 }
                 if (taskServos != null) telemetry.addData("FR / FL", taskServos.status());
                 if (intake != null && !intake.hasRoller()) telemetry.addData("供弹滚筒 m-6", "未配置");
-                if (!lights.configured()) telemetry.addData("尾灯", "未配置 LED");
+                telemetry.addData("尾灯 / 距离传感器", lights.statusSummary());
                 if (turret == null || !turret.calibrated()) {
                     telemetry.addData("云台", "先运行 01 云台舵机零点校准");
                 } else {
@@ -202,7 +201,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
             double targetRpm = Math.min(RobotConfig.FLYWHEEL_TARGET_RPM, maxRpm);
             double rpmTrim = 0;
 
-            lights.show(RearStatusLed.State.DRIVE);
+            lights.tick();
             boolean lastTriggerPressed = false;
             boolean blockerOpen = false;
             boolean wasAimedReady = false;
@@ -433,6 +432,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                     telemetry.addData("发射模式", rpmLockEnabled ? "锁飞轮转速" : "高速直射");
                     telemetry.addData("微调", "云台 %+.1f° | 转速 %+.0f RPM", Math.toDegrees(yawTrim), rpmTrim);
                     if (taskServos != null) telemetry.addData("FR / FL", taskServos.status());
+                    telemetry.addData("尾灯 / 距离传感器", lights.statusSummary());
                     if (intake != null && intake.hasRoller()) {
                         telemetry.addData("吸取滚筒 m-6", "%+.2f / RB 保持剩余 %.1f s",
                                 intake.rollerPower(), intake.manualHoldRemainingSeconds());
@@ -526,13 +526,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 }
 
                 if (!isStopRequested()) {
-                    boolean turretFault = !turretUnlocked && (turret == null || !turret.calibrated() || !turret.ready());
-                    boolean mechanismFault = drive == null || intake == null || shooter == null || turretFault
-                            || shooter.faulted() || !shooter.rpmCalibrated() || !shooter.hasBlocker();
-                    boolean collecting = !triggerPressed && intake != null
-                            && (intakeRequested || intake.rollerForward());
-                    lights.update(rearState(mechanismFault || !field || !positionForAim, reverseRequested,
-                            noFireZone, turretUnlocked, turretLockedZero, collecting, aimedReady, rpmLockEnabled));
+                    lights.tick();
                 }
             }
         } finally {
@@ -631,19 +625,6 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 ((PwmControl) blocker).setPwmEnable();
             }
         }
-    }
-
-    private static RearStatusLed.State rearState(boolean fault, boolean reverse, boolean noFire,
-                                                 boolean turretUnlocked, boolean turretLockedZero,
-                                                 boolean intake, boolean aimed, boolean rpmLockEnabled) {
-        if (fault) return RearStatusLed.State.FAULT;
-        if (reverse) return RearStatusLed.State.REVERSE;
-        if (noFire) return RearStatusLed.State.NO_FIRE;
-        if (turretUnlocked) return RearStatusLed.State.UNLOCKED;
-        if (turretLockedZero) return RearStatusLed.State.LOCKED_ZERO;
-        if (intake) return RearStatusLed.State.INTAKE;
-        if (!aimed) return RearStatusLed.State.DRIVE;
-        return rpmLockEnabled ? RearStatusLed.State.AIMED_LOCKED : RearStatusLed.State.AIMED;
     }
 
     private <T> T optional(String name, Supplier<T> factory) {

@@ -32,6 +32,8 @@ public final class RobotConfig {
     public static final String PINPOINT = "pinpoint";
     public static final String HUB_IMU = "imu";
     public static final String REAR_STATUS_LED = "LED";
+    // Expansion Hub Digital Port 0-1 (Digital Device): goBILDA distance/proximity sensor.
+    public static final String BALL_DISTANCE_SENSOR = "dist";
 
     // 4x BYNX ULTRA Standard Positional Servos (ST1..ST4, 180 deg servo x 1:2.7 speed-up = 486 deg, active 360 deg (±180 deg, forward-centered))
     public static final String[] TURRET_SERVOS = {"ST1", "ST2", "ST3", "ST4"};
@@ -89,6 +91,19 @@ public final class RobotConfig {
     public static LogoFacingDirection HUB_IMU_LOGO_DIR = HUB_LOGO_FACING;
     public static UsbFacingDirection HUB_IMU_USB_DIR = HUB_USB_FACING;
 
+    // Expansion Hub Digital 0-1 goBILDA distance sensor, KIRIN V3 LED & buzzer
+    public static boolean DISTANCE_SENSOR_ACTIVE_LOW = false;
+    public static double DISTANCE_FILTER_ON_SECONDS = 0.025;
+    public static double DISTANCE_FILTER_OFF_SECONDS = 0.045;
+    public static double LED_SHORT_PULSE_SECONDS = 0.30;
+    public static double LED_LONG_PULSE_THRESHOLD_SECONDS = 1.00;
+    public static double LED_GREEN_OFF_HOLD_SECONDS = 0.60;
+    public static int LED_BRIGHTNESS = 75;
+    public static int BUZZER_INIT_FREQ_HZ = 1800;
+    public static int BUZZER_INIT_MS = 120;
+    public static int BUZZER_SHORT_PULSE_FREQ_HZ = 2400;
+    public static int BUZZER_SHORT_PULSE_MS = 90;
+
     // 2-motor intake/feed (m-5 chute + m-6 roller) & 4x positional servo turret V2 tuning
     public static double INTAKE_POWER = 0.8;
     public static double INTAKE_IDLE_POWER = 0.60;
@@ -137,6 +152,7 @@ public final class RobotConfig {
     public static double FLYWHEEL_INTEGRAL_LIMIT = 0.08;
     public static double FLYWHEEL_INTEGRAL_ZONE_RPM = 140.0;
     public static double FLYWHEEL_OVERSPEED_COAST_RPM = 85.0;
+    public static boolean FLYWHEEL_RECOVERY_BOOST_ENABLED = false;
     public static double FLYWHEEL_RECOVERY_DEADBAND_RPM = 45.0;
     public static double FLYWHEEL_RECOVERY_FULL_RPM = 130.0;
     public static double FLYWHEEL_LOCK_PAUSE_RATIO = 0.82;

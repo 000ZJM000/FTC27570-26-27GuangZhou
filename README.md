@@ -76,7 +76,7 @@ APK 输出到 `TeamCode/build/outputs/apk/debug/TeamCode-debug.apk`。
 
 02 从静止缓升电压测起转阈值，再用独立匀速行程测动摩擦。定位无进展时沿目标方向缓升电压重测起转，受行程和安全电压限制。未检测到起转的位置按缺测处理，可换偏置角补测。结果分别显示静摩擦、动摩擦的左右有效点数。覆盖不足时沿用旧表，反馈正常时继续后续联动与 PID 校准。
 
-飞轮调速使用 **12 V 二次前馈 + 连续 PID**。优先读取 04 保存的 12 V PID，再使用历史 PID，缺失时默认 **2.2 / 1.4 / 0.01**，冷启动软起动约 **400 ms**。新增欠速补能、I-Zone 抗积分饱和与超速滑行：默认欠速超过 **45 RPM** 开始补能、到 **130 RPM** 使用全部可用电压，误差在 **140 RPM** 内允许积分、积分上限 **0.08**，超速超过 **85 RPM** 时滑行。相关 `FLYWHEEL_*` 参数与 `FEED_POWER`（默认 `1.0`，无斜坡直给）、低杆量防抽前馈参数（`TURN_KS_SCALE`、`TURN_KS_BLEND_STICK`、`TURRET_SERVO_LEAD_SECONDS`、`SOTM_LEAD_SCALE`、`SOTM_MIN_SPEED_MM_S`）均可在 Dashboard 调整，INIT 显示实际 PID 来源和值。
+飞轮调速使用 **12 V 二次前馈 + 连续 PID**。优先读取 04 保存的 12 V PID，再使用历史 PID，缺失时默认 **2.2 / 1.4 / 0.01**，冷启动软起动约 **400 ms**。欠速补能默认关闭，可通过 Dashboard 的 `FLYWHEEL_RECOVERY_BOOST_ENABLED` 启用。开启时欠速超过 **45 RPM** 开始补能、到 **130 RPM** 使用全部可用电压。I-Zone 抗积分饱和与超速滑行继续工作，误差在 **140 RPM** 内允许积分、积分上限 **0.08**，超速超过 **85 RPM** 时滑行。相关 `FLYWHEEL_*` 参数与 `FEED_POWER`（默认 `1.0`，无斜坡直给）、低杆量防抽前馈参数（`TURN_KS_SCALE`、`TURN_KS_BLEND_STICK`、`TURRET_SERVO_LEAD_SECONDS`、`SOTM_LEAD_SCALE`、`SOTM_MIN_SPEED_MM_S`）均可在 Dashboard 调整，INIT 显示实际 PID 来源和值。
 
 飞轮开环扫描的低压起转阶段单独处理失转计时。编码器长时间无运动或读取异常时，`BioBuzzFlywheel` 日志记录故障，失转记录包含实际输出电压、电池电压和目标 RPM。
 

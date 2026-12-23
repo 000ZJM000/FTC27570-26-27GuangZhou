@@ -14,7 +14,8 @@ TeamCode Java 源码按职责整理在 `org.firstinspires.ftc.teamcode.biobuzz` 
 | 吸取辅助滚筒电机 | `m-6`（原云台电机口，电机方向 `REVERSE`）。手动单击 `RB` 以 `+0.80` 正转至少 5 s，**计时结束后自动停转（`0.00`，不再空闲反转）**；自动吸球时随路径正转。每次射击在 `SB` 首次放行后以 `+0.80` 正转 **`450 ms`**（`INTAKE_ROLLER_SHOT_FORWARD_SECONDS`），随后**保留 `-0.80` 反转**至射击请求结束。INIT、STOP 及数据查看时停止 |
 | 飞轮 | `m-7`、`m-8` 使用 `04` 保存的转向，两路均插有编码器并由 `04` 自动识别 `m-7`/`m-8` 与编码器口对应关系（支持直连、交叉反插或同轴双编，运行态自动双路均值融合与掉线容错），最高功率 1.00 |
 | 定位 | Expansion Hub 2 I²C Bus 1 的 `pinpoint`（主定位），接两个里程轮；已恢复 **Control Hub 内置 IMU 航向备援与在线交叉校验**（默认 `Logo=BACKWARD / USB=UP`，可在 Dashboard 调整 `ENABLE_HUB_IMU_BACKUP`、`HUB_IMU_LOGO_DIR`、`HUB_IMU_USB_DIR`） |
-| 车尾灯条 | 把 KIRIN V3 接到实际使用的 I²C 总线，设备类型 **STM32 Smart LED Module V3**，名称 **`LED`**。驱动使用 V3 队列/限频/退避机制，地址 `0x60`，模块编号 `A` |
+| 车尾灯条与蜂鸣器 | 把 KIRIN V3 接到实际使用的 I²C 总线，设备类型 **STM32 Smart LED Module V3**，名称 **`LED`**。驱动使用 V3 队列/限频/退避机制，地址 `0x60`，模块编号 `A`；**初始化（INIT）及距离传感器短脉冲时自动触发蜂鸣器**（频率/时长可在 Dashboard 调 `BUZZER_INIT_*`、`BUZZER_SHORT_PULSE_*`） |
+| 距离传感器 | 接在 Expansion Hub **Digital 0–1 口**（goBILDA 数字距离/接近传感器），RC Config 添加 Digital Device 名称 **`dist`**（若名称不同，程序自动回退查找 `distance` / `ball_sensor` / `sensor_dist` / `d0` / `d1` 或首个 `DigitalChannel`）。默认高电平有效（`DISTANCE_SENSOR_ACTIVE_LOW = false`，若反了可在 FTC Dashboard 一键翻转）。灯效逻辑：**空闲常亮黄** (`#FFD000`)；**短脉冲 (`< 1.0 s`) 亮偏蓝青色 (`#00A8FF`) `0.30 s` 并蜂鸣**；**长脉冲 (`>= 1.0 s`) 常亮绿 (`#00E840`) 直至信号停止满 `0.60 s`**。内置非对称时间去抖滤波（`DISTANCE_FILTER_ON_SECONDS = 0.025`，`DISTANCE_FILTER_OFF_SECONDS = 0.045`） |
 | 挡球与任务舵机 | `SB` 关闭 `0.0473`（INIT 与 START 默认强制使能闭合）、放行 `0.2240`（已移除云台俯仰舵机 `ST`）。成对配置 `FR`、`FL`：INIT / 抬起（收回）`1.0000 / 0.0576`，降下（放下）`0.0862 / 0.9542` |
 
 已知的接线、机械尺寸、CAD 坐标和舵机位置统一存于 `RobotConfig.java`。定位原点在麦轮旋转中心。下面的 CAD 坐标以俯视时右、前为正（左、后为负），单位为 mm。
@@ -104,7 +105,7 @@ TeamCode Java 源码按职责整理在 `org.firstinspires.ftc.teamcode.biobuzz` 
 
 - 自动提供 **BIOBUZZ Pedro 吸两组设三组2T**、**等待后打预制Park**、**直接停近**、**直接停远** 四套路线（与之前路线逻辑一致，第 1/4/8 段后自瞄射击）。
 - START 后主自动空闲时 `m-5` 保持怠速 `0.60`、`m-6` 保持停转（`0.00`），执行吸球段（如第 2、6 段）时 `m-5` 与 `m-6` 同步正吸。自动射击和手动 RT 使用同一放行时序，`m-5` 预热 ≥ `0.18 s` 且 SB 开启后保持 `1.00` 供弹，`m-6` 滚筒先正转 `450 ms`，随后以 `-0.80` 反转至本轮射击结束。
-- 尾灯使用 KIRIN V3 `STM32LedModule` 驱动，每帧末尾由 `RearStatusLed` 无条件调度限频刷新。
+- 尾灯与蜂鸣器由 `RearStatusLed` 统一驱动（KIRIN V3 `STM32LedModule` + Expansion Hub Digital 0–1 的 goBILDA 距离传感器 `dist`），所有自动、手动、校准与诊断程序行为一致：INIT 蜂鸣并常亮黄灯，短脉冲（`< 1.0 s`）亮偏蓝青色 `0.30 s` 并蜂鸣，长脉冲（`>= 1.0 s`）常亮绿灯直到信号停止满 `0.60 s`；内置非对称去抖滤波防毛刺和球体反射瞬时丢信号。
 
 ## 诊断工具（BIOBUZZ 诊断分组）
 

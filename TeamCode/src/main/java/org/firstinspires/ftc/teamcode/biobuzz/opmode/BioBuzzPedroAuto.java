@@ -31,6 +31,7 @@ import org.firstinspires.ftc.teamcode.biobuzz.subsystems.Drive;
 import org.firstinspires.ftc.teamcode.biobuzz.subsystems.Flywheel;
 import org.firstinspires.ftc.teamcode.biobuzz.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.biobuzz.subsystems.Intake.TaskServos;
+import org.firstinspires.ftc.teamcode.biobuzz.subsystems.RearStatusLed;
 import org.firstinspires.ftc.teamcode.biobuzz.subsystems.Turret;
 import org.json.JSONException;
 
@@ -81,11 +82,12 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         RobotStateStorage.clearAutoPose();
         BatteryVoltage battery = new BatteryVoltage(hardwareMap);
         PinpointPose pinpoint = new PinpointPose(hardwareMap, battery);
+        RearStatusLed lights = RearStatusLed.open(hardwareMap);
         PedroDrive mecanum = null;
         Mechanisms mechanisms = null;
         String status;
         try (ControlLoop loop = new ControlLoop(hardwareMap)) {
-            mechanisms = new Mechanisms(hardwareMap, telemetry, battery, pinpoint, autoMode == AutoMode.V2_2T4S);
+            mechanisms = new Mechanisms(hardwareMap, telemetry, battery, pinpoint, lights, autoMode == AutoMode.V2_2T4S);
             PedroRoute route = autoMode == AutoMode.V2_2T4S ? PedroRoute.v2Route()
                     : PedroRoute.load(hardwareMap.appContext.getAssets(), routeAsset());
             if (autoMode == AutoMode.TWO_GROUP_9_LEG && route.legs.size() != 9) {
@@ -131,6 +133,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                             tuning.headingP, tuning.forwardVelocity, tuning.strafeVelocity);
                 }
                 telemetry.addData("FR / FL", mechanisms.frontStatus());
+                telemetry.addData("尾灯 / 距离传感器", lights.statusSummary());
                 telemetry.addData("射击数据", mechanisms.shotMapStatus());
                 if (isRouteOnlyMode()) {
                     telemetry.addData("模式", "纯路径运行，共 %d 段，FR/FL 保持初始化位置", route.legs.size());
@@ -151,6 +154,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 telemetry.addLine("PP 场地图角度 | 0° 朝右 · 90° 朝上 · 180° 朝左 · 270° 朝下");
                 telemetry.addLine("保持底盘静止（云台 ±180° 绝对舵机无需手摆寻零）后 START");
                 telemetry.update();
+                lights.tick();
                 sleep(25);
             }
             if (isStopRequested()) return;
@@ -160,6 +164,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 loop.beginFrame();
                 localizer.sample();
                 initAnchored = PedroPinpointLocalizer.anchorRouteStart(pinpoint, route.start);
+                lights.tick();
                 if (!initAnchored) sleep(10);
             }
             if (!initAnchored || !pinpoint.positionValid) {
@@ -185,11 +190,13 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             if (driveToStop != null) ControlLoop.safeStop("Pedro 底盘", () -> driveToStop.stop(true));
             if (mechanisms != null) mechanisms.stop();
             ControlLoop.disableAllServos(hardwareMap);
+            ControlLoop.safeStop("尾灯", lights::stop);
             recordState(pinpoint, mechanisms);
         }
 
         while (!isStopRequested()) {
             pinpoint.update();
+            lights.tick();
             recordState(pinpoint, mechanisms);
             if (pinpoint.hasPositionAnchor()) {
                 telemetry.addData("Pinpoint 右 / 前 / 车头", "%.2f / %.2f 格 / %+.1f°",
@@ -241,11 +248,14 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 mechanisms.collect(true);
                 Pose sprintLine = leg.path.endPose();
                 if (number == 1) {
-                    if (!sprintWithLateralHold(new double[]{1.5, 0.3, 0.5}, new double[]{0.6, -0.5, 0.6},
-                            0.2, sprintLine, name,
+                    if (!sprintWithLateralHold(new double[]{1.5, 0.3, 0.5}, new double[]{0.4, -0.3, 0.4},
+                            new double[]{0.2, 0.2, 0.2}, sprintLine, name,
                             mecanum, localizer, loop, pinpoint, mechanisms)) return null;
                 } else {
-                    if (!sprintWithLateralHold(new double[]{1.5}, new double[]{0.4}, 0, sprintLine, name,
+                    if (!waitAtStop(500, name + " 冲刺前等待", localizer, loop, pinpoint, mechanisms)) return null;
+                    if (!sprintWithLateralHold(new double[]{1.0, 0.5, 0.25, 0.25},
+                            new double[]{0.3, -0.2, 0.4, 0.4}, new double[]{0, 0, 0.12, -0.12},
+                            sprintLine, name,
                             mecanum, localizer, loop, pinpoint, mechanisms)) return null;
                     mechanisms.stopCollectingAfter(V2_INTAKE_TAIL_SECONDS);
                 }
@@ -259,7 +269,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
     }
 
     private boolean sprintWithLateralHold(double[] durations, double[] forwardPowers,
-                                           double leftPower, Pose target, String name,
+                                           double[] leftPowers, Pose target, String name,
                                            PedroDrive drive, PedroPinpointLocalizer localizer,
                                            ControlLoop loop, PinpointPose pinpoint, Mechanisms mechanisms) {
         double started = Maths.time();
@@ -280,6 +290,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 }
                 if (frame >= phaseUntil) break;
                 double power = forwardPowers[phase];
+                double leftPower = leftPowers[phase];
                 double correctionBudget = 1.0 - Math.abs(power);
                 boolean positionValid = localizer.sample();
                 recordState(pinpoint, mechanisms);
@@ -301,7 +312,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 double turn = RobotConfig.PEDRO_HEADING_P * headingError;
                 double strafe;
                 if (leftPower != 0) {
-                    // Track a leftward velocity instead of holding a fixed lateral position.
+                    // Track the commanded lateral velocity while preserving heading.
                     double lateralVelocity = (-Math.sin(measured.heading()) * pinpoint.forwardVelocity
                             + Math.cos(measured.heading()) * pinpoint.leftVelocity) / PedroPinpointLocalizer.MM_PER_INCH;
                     double maxStrafeVelocity = Math.max(1.0, RobotConfig.PEDRO_MAX_STRAFE_VEL);
@@ -772,6 +783,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
     private static final class Mechanisms {
         private final Telemetry telemetry;
         private final PinpointPose pose;
+        private final RearStatusLed lights;
         private final TaskServos front;
         private final Intake intake;
         private final Flywheel flywheel;
@@ -787,9 +799,10 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         private String shotStatus = "等待 START";
 
         Mechanisms(HardwareMap map, Telemetry telemetry, BatteryVoltage battery, PinpointPose pose,
-                   boolean v2Mode) {
+                   RearStatusLed lights, boolean v2Mode) {
             this.telemetry = telemetry;
             this.pose = pose;
+            this.lights = lights;
             this.v2Mode = v2Mode;
             CalibrationStore store = new CalibrationStore(map.appContext);
             front = optional("FR/FL", () -> new TaskServos(map));
@@ -841,6 +854,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         }
 
         boolean update(double now, boolean braking, double turn, boolean triggerPressed) {
+            if (lights != null) lights.tick();
             if (!armed) return false;
             double dt = Maths.clip(now - lastUpdate, 0.001, 0.25);
             lastUpdate = now;

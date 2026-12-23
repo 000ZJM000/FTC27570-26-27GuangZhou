@@ -86,7 +86,6 @@ public final class ShotFieldCalibration extends LinearOpMode {
             shot = new ShotSequence(turret, flywheel, intake, true);
 
             turret.teachingMode(true);
-            lights.show(RearStatusLed.State.INIT);
             refreshDataView();
             telemetry.setMsTransmissionInterval(150);
 
@@ -116,6 +115,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
                 }
                 telemetry.addLine("START+X 一键删除 records/model JSON | START后 L3 切数据查看");
                 telemetry.addLine(status);
+                if (lights != null) telemetry.addData("尾灯 / 距离传感器", lights.statusSummary());
                 if (!turret.calibrated()) telemetry.addLine("试射前先完成 01 云台舵机零点校准。");
                 if (!flywheel.rpmCalibrated()) telemetry.addLine("试射前先完成 04 飞轮 RPM 标定。");
                 telemetry.update();
@@ -133,7 +133,6 @@ public final class ShotFieldCalibration extends LinearOpMode {
             refreshDataView();
             maxRpm = flywheel.maxTargetRpmAtBattery();
             targetRpm = Math.min(RobotConfig.FLYWHEEL_TARGET_RPM, maxRpm);
-            lights.show(RearStatusLed.State.CAL_WAIT);
             runCalibration(loop);
         } finally {
             try {
@@ -169,7 +168,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
             handleControls(currG1, prevG1, currG2, prevG2, now);
             updateTurretMotion(currG1, now, dt);
             updateShootingLoop(currG1, currG2, now, dt);
-            updateLights();
+            if (lights != null) lights.tick();
 
             if (dashboard != null && now >= nextDashboard) {
                 nextDashboard = now + 0.067;
@@ -546,18 +545,6 @@ public final class ShotFieldCalibration extends LinearOpMode {
         }
         shotMinRpm = Double.NaN;
         shotEndRpm = Double.NaN;
-    }
-
-    private void updateLights() {
-        if (lights == null) return;
-        if (shooting) {
-            lights.update(blockerOpen ? RearStatusLed.State.AIMED_LOCKED : RearStatusLed.State.CAL_RUNNING);
-            return;
-        }
-        boolean fault = !turret.calibrated() || !turret.ready()
-                || !flywheel.rpmCalibrated() || flywheel.faulted() || !flywheel.hasBlocker();
-        if (fault) lights.update(RearStatusLed.State.FAULT);
-        else lights.update(brake ? RearStatusLed.State.CAL_WAIT : RearStatusLed.State.DRIVE);
     }
 
     private void publishDashboard(FtcDashboard dashboard) {

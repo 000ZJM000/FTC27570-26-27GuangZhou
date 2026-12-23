@@ -25,11 +25,10 @@ abstract class CalibrationOp extends LinearOpMode {
         battery = new BatteryVoltage(hardwareMap);
         lights = RearStatusLed.open(hardwareMap);
         try {
-            lights.show(RearStatusLed.State.INIT);
             telemetry.addLine(intro());
             showVoltage();
             telemetry.addLine("START 进入自测。A 确认，B 跳过/停止当前动作。");
-            if (!lights.configured()) telemetry.addData("尾灯", "未配置 LED");
+            telemetry.addData("尾灯 / 距离传感器", lights.statusSummary());
             telemetry.update();
             while (opModeInInit()) {
                 lights.tick();
@@ -42,9 +41,6 @@ abstract class CalibrationOp extends LinearOpMode {
             } catch (RuntimeException failure) {
                 error = true;
                 telemetry.log().add("自测中断：%s", failure.getMessage());
-            }
-            if (opModeIsActive()) {
-                lights.show(error || motionAborted ? RearStatusLed.State.FAULT : RearStatusLed.State.CAL_DONE);
             }
             while (opModeIsActive()) {
                 telemetry.addLine("本轮结束。请查看日志，再按 STOP。");
@@ -73,7 +69,6 @@ abstract class CalibrationOp extends LinearOpMode {
     }
 
     boolean confirm(String instructions, Runnable display) throws InterruptedException {
-        if (opModeIsActive()) lights.show(RearStatusLed.State.CAL_WAIT);
         while (opModeIsActive() && (gamepad1.a || gamepad1.b)) {
             lights.tick();
             sleep(20);
@@ -98,7 +93,7 @@ abstract class CalibrationOp extends LinearOpMode {
                     sleep(20);
                 }
                 motionAborted = false;
-                lights.show(RearStatusLed.State.CAL_RUNNING);
+                lights.tick();
                 return true;
             }
             sleep(25);
@@ -111,7 +106,6 @@ abstract class CalibrationOp extends LinearOpMode {
     }
 
     boolean runFor(double duration, Tick task) throws InterruptedException {
-        if (opModeIsActive() && !motionAborted()) lights.show(RearStatusLed.State.CAL_RUNNING);
         try (ControlLoop loop = new ControlLoop(hardwareMap)) {
             double start = Maths.time(), previous = start - ControlLoop.CALIBRATION_PERIOD;
             while (opModeIsActive() && !motionAborted()) {

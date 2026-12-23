@@ -27,10 +27,8 @@ public final class PinpointDiagnosticOp extends LinearOpMode {
         Drive drive = null;
         telemetry.log().setCapacity(5);
         try {
-            lights.show(RearStatusLed.State.INIT);
             GoBildaPinpointDriver odo = hardwareMap.tryGet(GoBildaPinpointDriver.class, RobotConfig.PINPOINT);
             if (odo == null) {
-                lights.show(RearStatusLed.State.FAULT);
                 logFault("找不到 " + RobotConfig.PINPOINT);
                 telemetry.update();
                 while (opModeInInit()) {
@@ -50,7 +48,6 @@ public final class PinpointDiagnosticOp extends LinearOpMode {
                 }
                 odo.resetPosAndIMU();
             } catch (RuntimeException failure) {
-                lights.show(RearStatusLed.State.FAULT);
                 logFault("Pinpoint 初始化失败 " + failure);
                 telemetry.update();
                 while (opModeInInit()) {
@@ -121,9 +118,11 @@ public final class PinpointDiagnosticOp extends LinearOpMode {
                     odo.update();
                     DeviceStatus status = odo.getDeviceStatus();
                     if (status == DeviceStatus.FAULT_BAD_READ) badReads++;
-                    RearStatusLed.State light = lightFor(status);
-                    if (light == RearStatusLed.State.FAULT) fault = status.name();
-                    lights.update(light);
+                    if (status != DeviceStatus.READY && status != DeviceStatus.CALIBRATING
+                            && status != DeviceStatus.NOT_READY) {
+                        fault = status.name();
+                    }
+                    lights.tick();
                     if (status == DeviceStatus.READY) {
                         pinpointHeading = odo.getHeading(UnnormalizedAngleUnit.RADIANS);
                         pinpointHeadingReady = Double.isFinite(pinpointHeading);
@@ -133,7 +132,7 @@ public final class PinpointDiagnosticOp extends LinearOpMode {
                     telemetry.addData("Pinpoint / OpMode 刷新率", "%.0f / %.0f Hz",
                             odo.getFrequency(), elapsed > 0 ? 1 / elapsed : 0);
                 } catch (RuntimeException failure) {
-                    lights.update(RearStatusLed.State.FAULT);
+                    lights.tick();
                     fault = "Pinpoint 读写失败 " + failure;
                 }
 
@@ -215,11 +214,5 @@ public final class PinpointDiagnosticOp extends LinearOpMode {
                     ? "朝向配置冲突 (" + logo + "/" + usb + ")"
                     : "初始化失败 " + failure.getClass().getSimpleName();
         }
-    }
-
-    private static RearStatusLed.State lightFor(DeviceStatus status) {
-        if (status == DeviceStatus.READY) return RearStatusLed.State.CAL_DONE;
-        if (status == DeviceStatus.CALIBRATING || status == DeviceStatus.NOT_READY) return RearStatusLed.State.CAL_WAIT;
-        return RearStatusLed.State.FAULT;
     }
 }
