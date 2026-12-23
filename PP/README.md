@@ -1,6 +1,18 @@
 # Pedro 自动路线
 
-项目使用 PedroPathing 3.0.2。当前比赛入口为 **BIOBUZZ Pedro V2-2T4S**，使用 [V2-2T4S.pp.json](V2-2T4S.pp.json) 从 PP Visualizer 导出的 [Java 路线](../TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/opmode/V2TwoT4SPaths.java)。按顺序执行六段路径，射击、吸取及 FR/FL 机构保持空闲。起点为 (56.2522, 7.1172) in，航向 180°；完成后可直接切手动，保留 Pinpoint 位姿和 Hub IMU 航向对齐。
+项目使用 PedroPathing 3.0.2。当前比赛入口为 **BIOBUZZ Pedro V2-2T4S**，使用 [V2-2T4S.pp.json](V2-2T4S.pp.json) 从 PP Visualizer 导出的 [Java 路线](../TeamCode/src/main/java/org/firstinspires/ftc/teamcode/biobuzz/opmode/V2TwoT4SPaths.java)。起点为 (56.2522, 7.1172) in，航向 180°。运行结束或 STOP 后可直接切手动，保留 Pinpoint 位姿和 Hub IMU 航向对齐。
+
+| 阶段 | 动作 |
+| --- | --- |
+| START / 第 1 段前 | 原地自瞄，飞轮达速后供弹 1 s |
+| 第 1 段后 | 开启 Intake，前向 0.6 冲刺 1.5 s，后退 0.5 功率 0.3 s，再前向 0.6 冲刺 0.5 s，全程保持约 0.2 左移分量 |
+| 第 2 段后 | 原地自瞄，达速后供弹 1 s |
+| 第 3 段 | 路径进度 0.3 时放下花铲 FR/FL，段后开启 Intake 并以 0.4 冲刺 1.5 s，立即开始射击流程，冲刺结束 1 s 后关闭吸取请求 |
+| 第 4 段后 | 开启 Intake，前向 0.4 冲刺 1.5 s，立即衔接第 5 段，冲刺结束 1 s 后关闭吸取请求 |
+| 第 5 段 | 路径进度 0.3 时抬起花铲 FR/FL，段后自瞄，达速后供弹 1 s |
+| 第 6 段 | 停靠 |
+
+四次射击共用手动的自动瞄准和长按 RT 供弹逻辑，首次放行前需连续达到发射转速至少 0.10 s，累计供弹满 1 s 才继续路线。等待放行无超时跳过。第 1 段后的冲刺使用左向速度反馈和航向闭环，其他冲刺使用横向位置和航向闭环。冲刺后从 Pinpoint 实测位姿衔接下一条路径。非射击阶段通道 m-5 保持 0.6 怠速，收集时开启吸取滚筒 m-6，射击时由 RT 供弹控制。
 
 INIT 优先加载 Control Hub 上 AutoTune 保存的 `pedro_foresight.json`，标定操作见 [上车指南](../BIOBUZZ-上车指南.md#pedro-autotune-底盘标定)。
 

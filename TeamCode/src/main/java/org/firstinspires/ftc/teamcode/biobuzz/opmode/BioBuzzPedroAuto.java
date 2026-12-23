@@ -22,11 +22,9 @@ import org.firstinspires.ftc.teamcode.biobuzz.core.ControlLoop;
 import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 import org.firstinspires.ftc.teamcode.biobuzz.localization.PedroPinpointLocalizer;
 import org.firstinspires.ftc.teamcode.biobuzz.localization.PinpointPose;
-import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.AutoVolley;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.CornerAim;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.FieldTargets;
-import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.ShotMotion;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.ShotSequence;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.ShotMap;
 import org.firstinspires.ftc.teamcode.biobuzz.subsystems.Drive;
@@ -46,6 +44,9 @@ public class BioBuzzPedroAuto extends LinearOpMode {
     private static final double PINPOINT_PAUSE_SECONDS = 0.25;
     private static final long TIMEOUT_BRAKE_MS = 100;
     private static final long FINAL_SHOOT_WINDOW_MS = 2000L;
+    private static final double V2_FEED_SECONDS = 1.0;
+    private static final double V2_FRONT_PROGRESS = 0.3;
+    private static final double V2_INTAKE_TAIL_SECONDS = 1.0;
 
     private enum LegResult { REACHED, TIMED_OUT, STOPPED }
 
@@ -60,8 +61,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
     }
 
     private boolean isRouteOnlyMode() {
-        return autoMode == AutoMode.DIRECT_PARK_FAR || autoMode == AutoMode.DIRECT_PARK_NEAR
-                || autoMode == AutoMode.V2_2T4S;
+        return autoMode == AutoMode.DIRECT_PARK_FAR || autoMode == AutoMode.DIRECT_PARK_NEAR;
     }
 
     private String routeAsset() {
@@ -85,11 +85,14 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         Mechanisms mechanisms = null;
         String status;
         try (ControlLoop loop = new ControlLoop(hardwareMap)) {
-            mechanisms = new Mechanisms(hardwareMap, telemetry, battery, pinpoint);
+            mechanisms = new Mechanisms(hardwareMap, telemetry, battery, pinpoint, autoMode == AutoMode.V2_2T4S);
             PedroRoute route = autoMode == AutoMode.V2_2T4S ? PedroRoute.v2Route()
                     : PedroRoute.load(hardwareMap.appContext.getAssets(), routeAsset());
             if (autoMode == AutoMode.TWO_GROUP_9_LEG && route.legs.size() != 9) {
                 throw new JSONException("机构流程需要 9 段 PP 路径");
+            }
+            if (autoMode == AutoMode.V2_2T4S && route.legs.size() != 6) {
+                throw new JSONException("V2-2T4S 机构流程需要 6 段 PP 路径");
             }
             if (autoMode == AutoMode.WAIT_SHOOT_PARK && route.legs.size() < 2) {
                 throw new JSONException("等待打预制 Park 流程至少需要 2 段 PP 路径");
@@ -131,6 +134,8 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 telemetry.addData("射击数据", mechanisms.shotMapStatus());
                 if (isRouteOnlyMode()) {
                     telemetry.addData("模式", "纯路径运行，共 %d 段，FR/FL 保持初始化位置", route.legs.size());
+                } else if (autoMode == AutoMode.V2_2T4S) {
+                    telemetry.addData("模式", "六段路径 / 四次射击 / 三次冲刺");
                 }
                 telemetry.addData("起点 X / Y / 车头", "%.2f / %.2f in / %.0f°",
                         route.start.x(), route.start.y(), Math.toDegrees(route.start.heading()));
@@ -165,6 +170,8 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             recordState(pinpoint, mechanisms);
             if (autoMode == AutoMode.WAIT_SHOOT_PARK) {
                 status = runWaitShootPark(route, follower, mecanum, localizer, loop, pinpoint, mechanisms);
+            } else if (autoMode == AutoMode.V2_2T4S) {
+                status = runV2TwoT4S(route, follower, mecanum, localizer, loop, pinpoint, mechanisms);
             } else if (routeOnly) {
                 status = runRouteOnly(route, follower, mecanum, localizer, loop, pinpoint, mechanisms);
             } else {
@@ -199,6 +206,183 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             telemetry.update();
             sleep(50);
         }
+    }
+
+    private String runV2TwoT4S(PedroRoute route, Follower follower, PedroDrive mecanum,
+                                PedroPinpointLocalizer localizer, ControlLoop loop,
+                                PinpointPose pinpoint, Mechanisms mechanisms) throws InterruptedException {
+        if (!shootWithManualTrigger("起点射击", localizer, loop, pinpoint, mechanisms)) return null;
+
+        int timedOut = 0;
+        boolean rejoin = false;
+        for (int index = 0; index < route.legs.size(); index++) {
+            if (!opModeIsActive()) return null;
+            PedroRoute.Leg leg = route.legs.get(index);
+            int number = index + 1;
+            String name = String.format("%d/%d %s", number, route.legs.size(), leg.name);
+            Runnable frontAction = number == 3 || number == 5
+                    ? () -> mechanisms.lowerFront(number == 3) : null;
+            LegResult result = followLeg(follower, mecanum, pinpoint, leg, name, rejoin, false,
+                    loop, mechanisms, frontAction);
+            if (result == LegResult.STOPPED) return null;
+            rejoin = result == LegResult.TIMED_OUT;
+            if (rejoin) {
+                timedOut++;
+                Pose target = leg.path.endPose();
+                Pose measured = follower.pose();
+                telemetry.log().add("%s 未到位，超时。偏差 %.2f in / %.1f°", name,
+                        measured.distance(target), Math.toDegrees(Maths.wrap(target.heading() - measured.heading())));
+                telemetry.update();
+                if (!waitAtStop(TIMEOUT_BRAKE_MS, localizer, loop, pinpoint, mechanisms)) return null;
+                if (frontAction != null) frontAction.run();
+            }
+
+            if (number == 1 || number == 3 || number == 4) {
+                mechanisms.collect(true);
+                Pose sprintLine = leg.path.endPose();
+                if (number == 1) {
+                    if (!sprintWithLateralHold(new double[]{1.5, 0.3, 0.5}, new double[]{0.6, -0.5, 0.6},
+                            0.2, sprintLine, name,
+                            mecanum, localizer, loop, pinpoint, mechanisms)) return null;
+                } else {
+                    if (!sprintWithLateralHold(new double[]{1.5}, new double[]{0.4}, 0, sprintLine, name,
+                            mecanum, localizer, loop, pinpoint, mechanisms)) return null;
+                    mechanisms.stopCollectingAfter(V2_INTAKE_TAIL_SECONDS);
+                }
+                rejoin = true;
+            }
+            if (number == 2 || number == 3 || number == 5) {
+                if (!shootWithManualTrigger(name + " 射击", localizer, loop, pinpoint, mechanisms)) return null;
+            }
+        }
+        return timedOut == 0 ? "V2-2T4S 完成" : String.format("V2-2T4S 执行结束，超时跳过 %d 段", timedOut);
+    }
+
+    private boolean sprintWithLateralHold(double[] durations, double[] forwardPowers,
+                                           double leftPower, Pose target, String name,
+                                           PedroDrive drive, PedroPinpointLocalizer localizer,
+                                           ControlLoop loop, PinpointPose pinpoint, Mechanisms mechanisms) {
+        double started = Maths.time();
+        int phase = 0;
+        double phaseStarted = started;
+        double phaseUntil = started + durations[0];
+        double nextDisplay = started;
+        double invalidSince = Double.NaN;
+        double cos = Math.cos(target.heading());
+        double sin = Math.sin(target.heading());
+        try {
+            while (opModeIsActive()) {
+                double frame = loop.beginFrame();
+                while (frame >= phaseUntil && phase < durations.length - 1) {
+                    phase++;
+                    phaseStarted = phaseUntil;
+                    phaseUntil = phaseStarted + durations[phase];
+                }
+                if (frame >= phaseUntil) break;
+                double power = forwardPowers[phase];
+                double correctionBudget = 1.0 - Math.abs(power);
+                boolean positionValid = localizer.sample();
+                recordState(pinpoint, mechanisms);
+                if (isStopRequested()) return false;
+                if (!positionValid || !pinpoint.headingUsable()) {
+                    drive.stop(true);
+                    if (!Double.isFinite(invalidSince)) invalidSince = frame;
+                    if (frame - invalidSince >= PINPOINT_PAUSE_SECONDS) {
+                        throw new IllegalStateException("冲刺定位失效：" + pinpoint.status);
+                    }
+                    mechanisms.update(frame, true, 0, false);
+                    continue;
+                }
+                invalidSince = Double.NaN;
+                Pose measured = localizer.state().pose();
+                // Project position error onto the left axis of the planned sprint line.
+                double lateralError = -sin * (target.x() - measured.x()) + cos * (target.y() - measured.y());
+                double headingError = Maths.wrap(target.heading() - measured.heading());
+                double turn = RobotConfig.PEDRO_HEADING_P * headingError;
+                double strafe;
+                if (leftPower != 0) {
+                    // Track a leftward velocity instead of holding a fixed lateral position.
+                    double lateralVelocity = (-Math.sin(measured.heading()) * pinpoint.forwardVelocity
+                            + Math.cos(measured.heading()) * pinpoint.leftVelocity) / PedroPinpointLocalizer.MM_PER_INCH;
+                    double maxStrafeVelocity = Math.max(1.0, RobotConfig.PEDRO_MAX_STRAFE_VEL);
+                    double velocityError = leftPower - lateralVelocity / maxStrafeVelocity;
+                    strafe = Maths.clip(leftPower + Maths.clip(0.25 * velocityError, -0.05, 0.05),
+                            -correctionBudget, correctionBudget);
+                    double turnBudget = correctionBudget - Math.abs(strafe);
+                    turn = Maths.clip(turn, -turnBudget, turnBudget);
+                } else {
+                    strafe = RobotConfig.PEDRO_STRAFE_P * lateralError * Math.cos(headingError);
+                    double correction = Math.abs(strafe) + Math.abs(turn);
+                    if (correction > correctionBudget) {
+                        double scale = correctionBudget / correction;
+                        strafe *= scale;
+                        turn *= scale;
+                    }
+                }
+                // Reserve correction headroom so wheel normalization preserves forward power.
+                drive.applyDrive(new DrivePowers(power, strafe, turn));
+                mechanisms.update(frame, false, drive.turn, false);
+                if (frame >= nextDisplay) {
+                    nextDisplay = frame + 0.12;
+                    telemetry.addData("冲刺", "%s (%d/%d) %.2f / %.2f s，前向 %+.2f / 左移 %+.2f",
+                            name, phase + 1, durations.length, frame - phaseStarted, durations[phase], power, strafe);
+                    telemetry.addData("航向误差", "%+.1f°", Math.toDegrees(headingError));
+                    if (leftPower == 0) telemetry.addData("横向误差", "%+.2f in", lateralError);
+                    telemetry.update();
+                }
+            }
+            return opModeIsActive();
+        } finally {
+            drive.stop(true);
+        }
+    }
+
+    private boolean shootWithManualTrigger(String name, PedroPinpointLocalizer localizer, ControlLoop loop,
+                                           PinpointPose pinpoint, Mechanisms mechanisms) {
+        if (!opModeIsActive()) return false;
+        if (!Double.isFinite(mechanisms.collectionStopAt)) mechanisms.collect(false);
+        double started = Maths.time();
+        double nextDisplay = started;
+        double feedSeconds = 0;
+        double feedingSince = Double.NaN;
+        boolean complete = false;
+        try {
+            while (opModeIsActive()) {
+                double frame = loop.beginFrame();
+                double delivered = feedSeconds + (Double.isFinite(feedingSince) ? frame - feedingSince : 0);
+                if (delivered >= V2_FEED_SECONDS) {
+                    complete = true;
+                    break;
+                }
+                localizer.sample();
+                recordState(pinpoint, mechanisms);
+                if (isStopRequested()) return false;
+                if (mechanisms.shot.isInterrupted()) mechanisms.stopFeeding();
+                boolean feeding = mechanisms.update(frame, true, 0, true);
+                double outputTime = Maths.time();
+                if (feeding) {
+                    if (!Double.isFinite(feedingSince)) feedingSince = outputTime;
+                } else if (Double.isFinite(feedingSince)) {
+                    feedSeconds += outputTime - feedingSince;
+                    feedingSince = Double.NaN;
+                }
+                if (frame >= nextDisplay) {
+                    nextDisplay = frame + 0.10;
+                    telemetry.addData("自动射击 RT", "%s 已等待 %.2f s", name, frame - started);
+                    telemetry.addData("实际供弹", "%.2f / %.2f s，%s", delivered, V2_FEED_SECONDS,
+                            feeding ? "正在供弹" : mechanisms.shotStatus);
+                    mechanisms.showStandby();
+                    telemetry.update();
+                }
+            }
+        } finally {
+            mechanisms.stopFeeding();
+        }
+        if (complete) {
+            telemetry.log().add("%s：实际供弹 %.2f 秒，完成", name, V2_FEED_SECONDS);
+            telemetry.update();
+        }
+        return complete && opModeIsActive();
     }
 
     private String runRouteOnly(PedroRoute route, Follower follower, PedroDrive mecanum,
@@ -458,6 +642,12 @@ public class BioBuzzPedroAuto extends LinearOpMode {
     private LegResult followLeg(Follower follower, PedroDrive drive, PinpointPose pinpoint, PedroRoute.Leg leg,
                                 String name, boolean rejoin, boolean park, ControlLoop loop,
                                 Mechanisms mechanisms) {
+        return followLeg(follower, drive, pinpoint, leg, name, rejoin, park, loop, mechanisms, null);
+    }
+
+    private LegResult followLeg(Follower follower, PedroDrive drive, PinpointPose pinpoint, PedroRoute.Leg leg,
+                                String name, boolean rejoin, boolean park, ControlLoop loop,
+                                Mechanisms mechanisms, Runnable frontAction) {
         Pose target = leg.path.endPose();
         double posTol = RobotConfig.AUTO_POS_TOLERANCE_IN;
         double headTol = Math.toRadians(RobotConfig.AUTO_HEADING_TOLERANCE_DEG);
@@ -469,6 +659,8 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             double invalidSince = Double.NaN;
             double nextDisplay = 0;
             boolean following = false;
+            boolean progressSampled = false;
+            boolean frontTriggered = false;
             while (opModeIsActive()) {
                 double frame = loop.beginFrame();
                 try {
@@ -478,12 +670,13 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                         if (rejoin && measured.distance(target) <= posTol) {
                             follower.hold(target);
                         } else {
-                            Path path = rejoin ? leg.fromMeasuredPose(measured) : leg.path;
+                            Path path = rejoin ? leg.fromMeasuredPose(measured, autoMode == AutoMode.V2_2T4S) : leg.path;
                             follower.follow(path);
                         }
                         following = true;
                     } else {
                         follower.update();
+                        progressSampled = true;
                     }
                     recordState(pinpoint, mechanisms);
                     if (isStopRequested()) return LegResult.STOPPED;
@@ -504,6 +697,12 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                     continue;
                 }
                 mechanisms.update(frame, !drive.translating, drive.turn, false);
+                if (frontAction != null && !frontTriggered
+                        && (follower.holding() || (progressSampled && follower.currentPath() != null
+                        && follower.completion() >= V2_FRONT_PROGRESS))) {
+                    frontAction.run();
+                    frontTriggered = true;
+                }
                 if (park && pastMidpoint(follower)) mechanisms.lowerFront(false);
                 double distance = follower.pose().distance(target);
                 double turn = Math.abs(Maths.wrap(target.heading() - follower.pose().heading()));
@@ -523,6 +722,11 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 if (frame >= nextDisplay) {
                     nextDisplay = frame + 0.12;
                     telemetry.addData("路径", name);
+                    if (frontAction != null) {
+                        telemetry.addData("路径进度 / FR/FL", "%.2f / %s",
+                                follower.holding() ? 1.0 : progressSampled ? follower.completion() : 0.0,
+                                mechanisms.frontStatus());
+                    }
                     if (Double.isFinite(stalledSince)) {
                         telemetry.addData("未到位，低速计时", "%.1f / %.1f 秒", frame - stalledSince, stallSec);
                     }
@@ -574,15 +778,19 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         private final Turret turret;
         private final ShotMap shotMap;
         private final ShotSequence shot;
+        private final boolean v2Mode;
         private boolean armed, collecting, feeding, frontLockedAtInit;
         private double lastUpdate, startedAt = Double.NaN;
+        private double collectionStopAt = Double.POSITIVE_INFINITY;
         private CornerAim aim;
         private FieldTargets fallbackAim;
         private String shotStatus = "等待 START";
 
-        Mechanisms(HardwareMap map, Telemetry telemetry, BatteryVoltage battery, PinpointPose pose) {
+        Mechanisms(HardwareMap map, Telemetry telemetry, BatteryVoltage battery, PinpointPose pose,
+                   boolean v2Mode) {
             this.telemetry = telemetry;
             this.pose = pose;
+            this.v2Mode = v2Mode;
             CalibrationStore store = new CalibrationStore(map.appContext);
             front = optional("FR/FL", () -> new TaskServos(map));
             intake = optional("吸取", () -> new Intake(map));
@@ -606,7 +814,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                 }
             }
             if (intake != null) {
-                if (armShooting) intake.set(false, false, false, false);
+                if (armShooting) updateIntake(false);
                 else intake.stop();
             }
             armed = armShooting;
@@ -621,10 +829,15 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         void forceLowerFront(boolean lowered) { if (!frontLockedAtInit && front != null) front.forceLowered(lowered); }
 
         void collect(boolean enable) {
+            collectionStopAt = Double.POSITIVE_INFINITY;
             if (collecting == enable) return;
             setFeeding(false);
             collecting = enable;
-            if (intake != null) intake.set(collecting, false, false, false);
+            updateIntake(false);
+        }
+
+        void stopCollectingAfter(double seconds) {
+            collectionStopAt = Maths.time() + seconds;
         }
 
         boolean update(double now, boolean braking, double turn, boolean triggerPressed) {
@@ -633,27 +846,27 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             lastUpdate = now;
             boolean positionForAim = CornerAim.positionForAim(pose);
             aim = CornerAim.fromPose(shotMap, pose, braking);
-            fallbackAim = aim == null && pose.headingUsable() && positionForAim
-                    ? FieldTargets.fromPose(pose.forward, pose.left, pose.heading) : null;
+            fallbackAim = CornerAim.fallback(aim, pose, true);
             if (turret != null) {
-                if (aim != null) {
-                    CornerAim.track(turret, pose, aim, 0, turn, dt);
-                } else if (fallbackAim != null && fallbackAim.distanceMm >= 0.1) {
-                    double rate = new ShotMotion(pose).lineRate(fallbackAim.rightTiles, fallbackAim.forwardTiles);
-                    turret.aim(pose, fallbackAim.goal, fallbackAim.bearing, rate, 0, turn, dt);
-                } else {
-                    turret.aim(pose, 0, 0, 0, 0, turn, dt);
-                }
+                CornerAim.track(turret, pose, aim, fallbackAim, 0, turn, dt);
             }
             double maxRpm = flywheel == null ? 0 : flywheel.maxTargetRpmAtBattery();
             double targetRpm = Maths.clip(CornerAim.targetRpm(aim), 0, maxRpm);
             boolean noFireZone = CornerAim.noFireZone(pose);
             boolean trackingTurret = pose.headingUsable() && positionForAim;
-            boolean startupReady = Double.isFinite(startedAt)
-                    && now - startedAt >= Math.max(0.0, RobotConfig.AUTO_STARTUP_SPINUP_SECONDS);
-            setFeeding(shot.update(triggerPressed, false, noFireZone, trackingTurret, false,
-                    targetRpm, true, false, startupReady, Math.max(0.0, RobotConfig.AUTO_RPM_SETTLE_SECONDS)));
-            if (intake != null) intake.set(collecting, triggerPressed, feeding, false);
+            if (v2Mode) {
+                // Use the RT latch, requiring stable launch RPM before its initial release.
+                boolean releaseShot = shot.update(triggerPressed, false, noFireZone,
+                        trackingTurret, false, targetRpm, false, false, true,
+                        Math.max(0.10, RobotConfig.AUTO_RPM_SETTLE_SECONDS));
+                feeding = flywheel != null && flywheel.feed(releaseShot);
+            } else {
+                boolean startupReady = Double.isFinite(startedAt)
+                        && now - startedAt >= Math.max(0.0, RobotConfig.AUTO_STARTUP_SPINUP_SECONDS);
+                setFeeding(shot.update(triggerPressed, false, noFireZone, trackingTurret, false,
+                        targetRpm, true, false, startupReady, Math.max(0.0, RobotConfig.AUTO_RPM_SETTLE_SECONDS)));
+            }
+            updateIntake(triggerPressed);
             if (triggerPressed) {
                 shotStatus = noFireZone ? "禁射区，继续瞄准"
                         : feeding ? "正在供弹" : shot.waitingStatus();
@@ -704,7 +917,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         void stopFeeding() {
             shot.releaseTrigger();
             setFeeding(false);
-            if (intake != null) intake.set(collecting, false, false, false);
+            updateIntake(false);
         }
 
         void stopShooting() {
@@ -713,11 +926,12 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             feeding = false;
             if (flywheel != null) flywheel.stop();
             if (turret != null) ControlLoop.safeStop("云台", () -> turret.teachingMode(true));
-            if (intake != null) ControlLoop.safeStop("供弹", () -> intake.set(collecting, false, false, false));
+            if (intake != null) ControlLoop.safeStop("供弹", () -> updateIntake(false));
         }
 
         void stop() {
             collecting = false;
+            collectionStopAt = Double.POSITIVE_INFINITY;
             stopShooting();
             if (intake != null) intake.stop();
             if (front != null) front.stop();
@@ -726,6 +940,16 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         private void setFeeding(boolean release) {
             if (feeding == release) return;
             feeding = flywheel != null && flywheel.feed(release);
+        }
+
+        private void updateIntake(boolean triggerPressed) {
+            if (Maths.time() >= collectionStopAt) {
+                collectionStopAt = Double.POSITIVE_INFINITY;
+                collecting = false;
+            }
+            if (intake != null) {
+                intake.set(collecting && !v2Mode, collecting, triggerPressed, feeding, false);
+            }
         }
 
         private void initializeServo(HardwareMap map, String name, double position) {

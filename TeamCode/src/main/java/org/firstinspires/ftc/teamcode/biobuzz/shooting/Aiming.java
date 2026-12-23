@@ -48,9 +48,21 @@ public final class Aiming {
                     && FieldTargets.fullyInNoFireZone(pose.forward, pose.left, pose.heading);
         }
 
-        public static void track(Turret turret, PinpointPose pose, CornerAim aim, double yawTrim, double turn, double dt) {
-            if (aim == null) turret.aim(pose, 0, 0, 0, yawTrim, turn, dt);
-            else turret.aim(pose, aim.goal, aim.bearing, aim.lineRate, yawTrim, turn, dt);
+        public static FieldTargets fallback(CornerAim aim, PinpointPose pose, boolean automatic) {
+            return aim == null && automatic && pose.headingUsable() && positionForAim(pose)
+                    ? FieldTargets.fromPose(pose.forward, pose.left, pose.heading) : null;
+        }
+
+        public static void track(Turret turret, PinpointPose pose, CornerAim aim, FieldTargets fallback,
+                                 double yawTrim, double turn, double dt) {
+            if (aim != null) {
+                turret.aim(pose, aim.goal, aim.bearing, aim.lineRate, yawTrim, turn, dt);
+            } else if (fallback != null && fallback.distanceMm >= 0.1) {
+                double rate = new ShotMotion(pose).lineRate(fallback.rightTiles, fallback.forwardTiles);
+                turret.aim(pose, fallback.goal, fallback.bearing, rate, yawTrim, turn, dt);
+            } else {
+                turret.aim(pose, 0, 0, 0, yawTrim, turn, dt);
+            }
         }
     }
 
@@ -282,6 +294,7 @@ public final class Aiming {
         }
 
         public boolean isReleased() { return released; }
+        public boolean isInterrupted() { return interrupted; }
 
         public String waitingStatus() {
             if (interrupted) return "供弹已中断，松开 RT 后再按";

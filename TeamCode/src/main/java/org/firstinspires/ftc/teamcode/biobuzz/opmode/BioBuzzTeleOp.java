@@ -21,7 +21,6 @@ import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 import org.firstinspires.ftc.teamcode.biobuzz.localization.PinpointPose;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.CornerAim;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.FieldTargets;
-import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.ShotMotion;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.ShotSequence;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.ShotMap;
 import org.firstinspires.ftc.teamcode.biobuzz.subsystems.Drive;
@@ -373,8 +372,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 boolean automatic = useGoals || noFireZone;
                 boolean positionForAim = CornerAim.positionForAim(pose);
                 CornerAim sample = CornerAim.fromPose(shotMap, pose, f == 0 && l == 0);
-                FieldTargets fallbackAim = sample == null && automatic && field && positionForAim
-                        ? FieldTargets.fromPose(pose.forward, pose.left, pose.heading) : null;
+                FieldTargets fallbackAim = CornerAim.fallback(sample, pose, automatic);
 
                 maxRpm = shooter != null ? shooter.maxTargetRpmAtBattery() : 0;
                 double baseRpm = CornerAim.targetRpm(sample);
@@ -388,13 +386,8 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 if (turret != null && !turretUnlocked) {
                     if (turretLockedZero) {
                         turret.lockAtForward(dt);
-                    } else if (automatic && sample != null) {
-                        CornerAim.track(turret, pose, sample, yawTrim, effective, dt);
-                    } else if (fallbackAim != null && fallbackAim.distanceMm >= 0.1) {
-                        double rate = new ShotMotion(pose).lineRate(fallbackAim.rightTiles, fallbackAim.forwardTiles);
-                        turret.aim(pose, fallbackAim.goal, fallbackAim.bearing, rate, yawTrim, effective, dt);
                     } else {
-                        turret.aim(pose, 0, 0, 0, yawTrim, effective, dt);
+                        CornerAim.track(turret, pose, automatic ? sample : null, fallbackAim, yawTrim, effective, dt);
                     }
                     if (turret.ready()) RobotStateStorage.recordTurretPhi(turret.angle);
                 } else if (turret != null && !turret.motorResponding()) {

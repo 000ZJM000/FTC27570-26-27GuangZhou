@@ -148,7 +148,7 @@ public final class PedroRoute {
             this.waitAfter = waitAfter;
         }
 
-        public Path fromMeasuredPose(Pose start) {
+        public Path fromMeasuredPose(Pose start, boolean preserveHeading) {
             Pose end = path.endPose();
             Curve curve;
             if (path.curve instanceof BezierCurve) {
@@ -158,7 +158,14 @@ public final class PedroRoute {
             } else {
                 curve = new Line(start, end);
             }
-            return linearHeading(new AtomicPath(curve), start.heading(), end.heading());
+            Path rejoined = new AtomicPath(curve);
+            if (preserveHeading) {
+                // Preserve the exported heading profile, fading out any initial heading error.
+                double initialOffset = Maths.wrap(start.heading() - path.heading(0));
+                return rejoined.heading((ignored, progress) ->
+                        path.heading(path.curve.parameter(progress)) + (1 - progress) * initialOffset);
+            }
+            return linearHeading(rejoined, start.heading(), end.heading());
         }
     }
 }

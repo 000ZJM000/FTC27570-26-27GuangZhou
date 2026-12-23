@@ -87,7 +87,13 @@ public final class Intake {
 
     /** Autonomous and calibration callers explicitly control collection duration and the shot trigger. */
     public void set(boolean intakeRequested, boolean shootPressed, boolean blockerOpen, boolean reverseRequested) {
-        update(intakeRequested, intakeRequested, shootPressed, blockerOpen, reverseRequested, Maths.time());
+        set(intakeRequested, intakeRequested, shootPressed, blockerOpen, reverseRequested);
+    }
+
+    /** Allows the intake roller to collect while the chute remains at idle power. */
+    public void set(boolean chuteIntakeRequested, boolean rollerRequested, boolean shootPressed,
+                    boolean blockerOpen, boolean reverseRequested) {
+        update(chuteIntakeRequested, rollerRequested, shootPressed, blockerOpen, reverseRequested, Maths.time());
     }
 
     private void update(boolean intakeRequested, boolean rollerRequested, boolean shootPressed,
