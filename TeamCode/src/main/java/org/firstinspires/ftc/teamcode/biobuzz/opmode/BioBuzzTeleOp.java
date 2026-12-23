@@ -437,7 +437,10 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                         telemetry.addData("吸取滚筒 m-6", "%+.2f / RB 保持剩余 %.1f s",
                                 intake.rollerPower(), intake.manualHoldRemainingSeconds());
                     }
-                    if (reverseRequested && intake != null) telemetry.addData("供弹通道", "反转");
+                    if (reverseRequested && intake != null) {
+                        telemetry.addData("供弹通道", "%s %+.2f",
+                                intake.chutePower() < 0.0 ? "反转退料" : "正转 · 滚筒退料", intake.chutePower());
+                    }
                     if (noFireZone) telemetry.addData("射击", "禁射区，继续瞄准");
                     else if (triggerHeld) {
                         if (firing) telemetry.addData("射击", "已放行，松开 RT 结束");

@@ -23,6 +23,7 @@ public final class Intake {
     private boolean lastIntakePressed;
     private boolean feedLogged;
     private double rollerForwardUntil = Double.NEGATIVE_INFINITY;
+    private double manualReverseStartedAt = Double.NaN;
     private double shotOpenedAt = Double.NaN;
 
     public Intake(HardwareMap map) {
@@ -63,6 +64,7 @@ public final class Intake {
         return power >= 0.0;
     }
 
+    public double chutePower() { return power; }
     public double rollerPower() { return rollerPower; }
 
     public boolean rollerForward() {
@@ -80,9 +82,17 @@ public final class Intake {
             rollerForwardUntil = now + Math.max(0.0, RobotConfig.INTAKE_ROLLER_HOLD_SECONDS);
         }
         lastIntakePressed = intakePressed;
-        if (reverseRequested) rollerForwardUntil = Double.NEGATIVE_INFINITY;
+        if (reverseRequested) {
+            rollerForwardUntil = Double.NEGATIVE_INFINITY;
+            if (!Double.isFinite(manualReverseStartedAt)) manualReverseStartedAt = now;
+        } else {
+            manualReverseStartedAt = Double.NaN;
+        }
+        double shortReverseSeconds = Math.max(0.0, RobotConfig.INTAKE_MANUAL_ROLLER_ONLY_REVERSE_SECONDS);
+        boolean rollerOnlyReverse = reverseRequested && shortReverseSeconds > 0.0
+                && now - manualReverseStartedAt <= shortReverseSeconds;
         boolean rollerRequested = intakePressed || now < rollerForwardUntil;
-        update(intakePressed, rollerRequested, shootPressed, blockerOpen, reverseRequested, now);
+        update(intakePressed, rollerRequested, shootPressed, blockerOpen, reverseRequested, rollerOnlyReverse, now);
     }
 
     /** Autonomous and calibration callers explicitly control collection duration and the shot trigger. */
@@ -93,11 +103,12 @@ public final class Intake {
     /** Allows the intake roller to collect while the chute remains at idle power. */
     public void set(boolean chuteIntakeRequested, boolean rollerRequested, boolean shootPressed,
                     boolean blockerOpen, boolean reverseRequested) {
-        update(chuteIntakeRequested, rollerRequested, shootPressed, blockerOpen, reverseRequested, Maths.time());
+        manualReverseStartedAt = Double.NaN;
+        update(chuteIntakeRequested, rollerRequested, shootPressed, blockerOpen, reverseRequested, false, Maths.time());
     }
 
     private void update(boolean intakeRequested, boolean rollerRequested, boolean shootPressed,
-                        boolean blockerOpen, boolean reverseRequested, double now) {
+                        boolean blockerOpen, boolean reverseRequested, boolean rollerOnlyReverse, double now) {
         if (!shootPressed) shotOpenedAt = Double.NaN;
         else if (blockerOpen && !Double.isFinite(shotOpenedAt)) shotOpenedAt = now;
 
@@ -112,7 +123,9 @@ public final class Intake {
         double targetChute;
         double targetRoller;
         if (reverseRequested) {
-            targetChute = -Maths.clip(Math.abs(RobotConfig.INTAKE_REVERSE_POWER), 0.0, 1.0);
+            targetChute = rollerOnlyReverse
+                    ? Maths.clip(RobotConfig.INTAKE_MANUAL_REVERSE_CHUTE_FORWARD_POWER, 0.0, 1.0)
+                    : -Maths.clip(Math.abs(RobotConfig.INTAKE_REVERSE_POWER), 0.0, 1.0);
             targetRoller = rollerRev;
             feedLogged = false;
         } else {
@@ -153,6 +166,7 @@ public final class Intake {
         lastIntakePressed = false;
         feedLogged = false;
         rollerForwardUntil = Double.NEGATIVE_INFINITY;
+        manualReverseStartedAt = Double.NaN;
         shotOpenedAt = Double.NaN;
     }
 
