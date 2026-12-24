@@ -14,8 +14,8 @@ import java.util.Set;
  *
  * <ul>
  *     <li>Idle: solid yellow ({@code #FFD000}).</li>
- *     <li>Short pulse (&lt; 1.0 s): blue-leaning cyan ({@code #00A8FF}) for 0.30 s + buzzer beep.</li>
- *     <li>Long pulse (&gt;= 1.0 s): solid green ({@code #00E840}) until inactive for &gt;= 0.60 s.</li>
+ *     <li>Short pulse (&lt; 0.60 s): blue-leaning cyan ({@code #00A8FF}) for 0.30 s + buzzer beep.</li>
+ *     <li>Long pulse (&gt;= 0.60 s): solid green ({@code #00E840}) until inactive for &gt;= 0.60 s.</li>
  *     <li>Initialization: queues a single buzzer beep and sets idle yellow.</li>
  * </ul>
  *

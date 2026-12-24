@@ -1,13 +1,49 @@
 {
   "version": "2.0.0",
-  "timestamp": "2026-12-23T16:03:36.363Z",
+  "timestamp": "2026-12-24T06:26:27.059Z",
   "startPoint": {
-    "x": 56.25223586138557,
+    "x": 56.126117930692786,
     "y": 7.117197577328607,
     "locked": false,
     "headingDeg": 90
   },
   "lines": [
+    {
+      "kind": "atomic",
+      "id": "line-my15mkhi-cpqbm4",
+      "endPoint": {
+        "x": 56.24526468766904,
+        "y": 15.921228407562843
+      },
+      "controlPoints": [],
+      "heading": {
+        "type": "constant",
+        "reverse": true,
+        "degrees": 180,
+        "startDeg": 0,
+        "endDeg": 0,
+        "piecewiseHeading": {
+          "segments": [
+            {
+              "startProgress": 0,
+              "endProgress": 1,
+              "interpolationType": "linear",
+              "reversed": false,
+              "parameters": {
+                "startDeg": 0,
+                "endDeg": 0
+              }
+            }
+          ]
+        }
+      },
+      "color": "#76b7b2",
+      "locked": false,
+      "waitBeforeMs": 0,
+      "waitAfterMs": 0,
+      "waitBeforeName": "",
+      "waitAfterName": ""
+    },
     {
       "id": "line-mxuvfnff-0ug35k",
       "color": "#ffc516",
@@ -19,14 +55,35 @@
       "waitAfterName": "",
       "kind": "atomic",
       "endPoint": {
-        "x": 20.940294826731968,
-        "y": 7.119871374120056
+        "x": 7.067738109731424,
+        "y": 12.795005063959628
       },
-      "controlPoints": [],
+      "controlPoints": [
+        {
+          "x": 30.47081531637507,
+          "y": 34.998001534665676
+        }
+      ],
       "heading": {
         "type": "linear",
         "startDeg": 180,
-        "endDeg": 180
+        "endDeg": -90,
+        "degrees": 0,
+        "reverse": false,
+        "piecewiseHeading": {
+          "segments": [
+            {
+              "startProgress": 0,
+              "endProgress": 1,
+              "interpolationType": "linear",
+              "reversed": false,
+              "parameters": {
+                "startDeg": 0,
+                "endDeg": 0
+              }
+            }
+          ]
+        }
       }
     },
     {
@@ -40,8 +97,8 @@
       "waitAfterName": "",
       "kind": "atomic",
       "endPoint": {
-        "x": 58.05126827140057,
-        "y": 129.46682391823157
+        "x": 61.83469073129362,
+        "y": 127.44899475759227
       },
       "controlPoints": [
         {
@@ -49,8 +106,8 @@
           "y": 43.020609984591445
         },
         {
-          "x": 14.113775925834794,
-          "y": 109.415970667848
+          "x": 17.64497407043132,
+          "y": 108.02871384153903
         }
       ],
       "heading": {
@@ -68,7 +125,7 @@
               "reversed": false,
               "continueFromPrevious": false,
               "parameters": {
-                "startDeg": 180,
+                "startDeg": -90,
                 "endDeg": 180
               }
             },
@@ -80,7 +137,7 @@
               "continueFromPrevious": false,
               "parameters": {
                 "startDeg": 180,
-                "endDeg": 90
+                "endDeg": 135
               }
             }
           ]
@@ -115,7 +172,7 @@
         "type": "linear",
         "reverse": true,
         "degrees": 0,
-        "startDeg": 90,
+        "startDeg": 135,
         "endDeg": 90,
         "piecewiseHeading": {
           "segments": [
@@ -144,8 +201,8 @@
       "waitAfterName": "",
       "kind": "atomic",
       "endPoint": {
-        "x": 18.410195350345564,
-        "y": 46.91626577751489
+        "x": 18.53631328103835,
+        "y": 49.06020132275793
       },
       "controlPoints": [
         {
@@ -194,8 +251,8 @@
       "waitAfterName": "",
       "kind": "atomic",
       "endPoint": {
-        "x": 58.05673920373711,
-        "y": 128.84064183898272
+        "x": 61.46181941764085,
+        "y": 127.07504276668445
       },
       "controlPoints": [
         {
@@ -207,8 +264,8 @@
           "y": 64.99714919332831
         },
         {
-          "x": 30.195048414602102,
-          "y": 122.76319901296009
+          "x": 28.555573046041147,
+          "y": 115.82692642750433
         }
       ],
       "heading": {
@@ -244,13 +301,13 @@
       "waitAfterName": "",
       "kind": "atomic",
       "endPoint": {
-        "x": 8.4085269138691,
-        "y": 123.59709239377838
+        "x": 8.28241475622084,
+        "y": 123.34486230543733
       },
       "controlPoints": [
         {
-          "x": 8.837489535734807,
-          "y": 129.90223117615608
+          "x": 63.57100304653574,
+          "y": 117.41694283155356
         }
       ],
       "heading": {
@@ -451,6 +508,10 @@
     }
   ],
   "sequence": [
+    {
+      "kind": "path",
+      "lineId": "line-my15mkhi-cpqbm4"
+    },
     {
       "kind": "path",
       "lineId": "line-mxuvfnff-0ug35k"

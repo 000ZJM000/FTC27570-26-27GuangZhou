@@ -10,8 +10,8 @@ import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 
 /** PedroPathing 3.0 Localizer adapter backed by PinpointPose with transient-loss dead-reckoning grace. */
 public final class PedroPinpointLocalizer implements Localizer {
-    public static final double MM_PER_INCH = 25.4;
-    private static final double FIELD_WIDTH_MM = 6 * RobotConfig.TILE_MM;
+    public static final double MM_PER_INCH = RobotConfig.MM_PER_INCH;
+    private static final double FIELD_WIDTH_MM = RobotConfig.FIELD_SIZE_MM;
     private static final double TRANSIENT_LOSS_GRACE_SECONDS = 0.60;
     private final PinpointPose pinpoint;
     private double estForwardMm, estLeftMm;
@@ -38,7 +38,7 @@ public final class PedroPinpointLocalizer implements Localizer {
         return pinpoint.anchor(fieldForwardMm(start), fieldRightMm(start), start.heading());
     }
 
-    // From the red manual corner, Visualizer +X is forward and +Y is left.
+    // Unified 144x144 in Driver POV: Red arrow = Forward (+X, 0..144 in), Blue arrow = Right (144 - Y, 0..144 in).
     public static double fieldForwardMm(Pose pose) { return pose.x() * MM_PER_INCH; }
 
     public static double fieldRightMm(Pose pose) {

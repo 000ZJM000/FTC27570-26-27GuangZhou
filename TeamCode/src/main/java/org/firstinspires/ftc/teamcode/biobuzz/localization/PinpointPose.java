@@ -456,8 +456,18 @@ public final class PinpointPose {
 
     public boolean anchorManualCorner() {
         return canAnchorPosition()
-                && anchor(RobotConfig.CENTER_FROM_REAR_EDGE_MM, RobotConfig.CENTER_FROM_LEFT_EDGE_MM, 0);
+                && anchor(RobotConfig.MANUAL_CORNER_FORWARD_MM, RobotConfig.MANUAL_CORNER_RIGHT_MM,
+                        RobotConfig.MANUAL_CORNER_HEADING_RAD);
     }
+
+    /** Forward coordinate along Driver Red arrow (0..144 in). */
+    public double forwardInches() { return forward / RobotConfig.MM_PER_INCH; }
+    /** Right coordinate along Driver Blue arrow (0..144 in). */
+    public double rightInches() { return -left / RobotConfig.MM_PER_INCH; }
+    /** Unified 144x144 PP X coordinate (= forwardInches). */
+    public double ppXInches() { return forwardInches(); }
+    /** Unified 144x144 PP Y coordinate (= 144 - rightInches). */
+    public double ppYInches() { return RobotConfig.FIELD_SIZE_INCHES + left / RobotConfig.MM_PER_INCH; }
 
     public boolean isReadyForAnchor() { return started && !waitingReset && canAnchorPosition(); }
     public boolean isAnchored() { return anchored && !needsAnchor; }

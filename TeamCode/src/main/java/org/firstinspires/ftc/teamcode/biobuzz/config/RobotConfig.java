@@ -44,7 +44,11 @@ public final class RobotConfig {
     public static final double TURRET_GEAR_SPEEDUP = 2.7;
     public static final double TURRET_FULL_STROKE_DEG = TURRET_SERVO_STROKE_DEG * TURRET_GEAR_SPEEDUP; // 486.0 deg
     public static final double TURRET_USABLE_SPAN_DEG = 360.0;
-    public static final double TILE_MM = 609.6;
+    public static final double FIELD_SIZE_INCHES = 144.0;
+    public static final double TILE_INCHES = 24.0;
+    public static final double MM_PER_INCH = 25.4;
+    public static final double TILE_MM = TILE_INCHES * MM_PER_INCH; // 609.6 mm
+    public static final double FIELD_SIZE_MM = FIELD_SIZE_INCHES * MM_PER_INCH; // 3657.6 mm
     public static final double ROBOT_WIDTH_MM = 356.0;
     public static final double ROBOT_LENGTH_MM = 443.0;
     // Geometric chassis center is +16.5 mm forward of the mecanum wheel rotation center.
@@ -53,6 +57,20 @@ public final class RobotConfig {
     public static final double CENTER_FROM_RIGHT_EDGE_MM = ROBOT_WIDTH_MM / 2.0; // 178.0
     public static final double CENTER_FROM_REAR_EDGE_MM = ROBOT_LENGTH_MM / 2.0 - CHASSIS_CENTER_FORWARD_MM; // 205.0
     public static final double CENTER_FROM_FRONT_EDGE_MM = ROBOT_LENGTH_MM - CENTER_FROM_REAR_EDGE_MM;       // 238.0
+    // Autonomous starting pose (Driver POV: Red=+Forward/+X, Blue=+Right/144-Y, unified 144x144 in):
+    // Column 6 touching rightmost wall (right=144 in), front bumper on Row 3 start line (forward=48 in), heading 180 deg.
+    public static final double START_FORWARD_MM = 2.0 * TILE_MM + CENTER_FROM_FRONT_EDGE_MM; // 1457.2 mm (57.370 in)
+    public static final double START_RIGHT_MM = FIELD_SIZE_MM - CENTER_FROM_LEFT_EDGE_MM;    // 3479.6 mm (136.992 in)
+    public static final double START_HEADING_RAD = Math.PI;                                  // 180 deg
+    public static final double START_FORWARD_IN = START_FORWARD_MM / MM_PER_INCH;            // 57.370 in
+    public static final double START_RIGHT_IN = START_RIGHT_MM / MM_PER_INCH;                // 136.992 in
+    public static final double START_PP_Y_IN = FIELD_SIZE_INCHES - START_RIGHT_IN;           // 7.008 in
+    // TeleOp manual corner / Y-button reset pose (Driver POV back-left corner, heading 0 deg facing forward/Red arrow).
+    public static final double MANUAL_CORNER_FORWARD_MM = CENTER_FROM_REAR_EDGE_MM;          // 205.0 mm (8.071 in)
+    public static final double MANUAL_CORNER_RIGHT_MM = CENTER_FROM_LEFT_EDGE_MM;            // 178.0 mm (7.008 in)
+    public static final double MANUAL_CORNER_HEADING_RAD = 0.0;                              // 0 deg
+    public static final double MANUAL_CORNER_FORWARD_IN = MANUAL_CORNER_FORWARD_MM / MM_PER_INCH; // 8.071 in
+    public static final double MANUAL_CORNER_RIGHT_IN = MANUAL_CORNER_RIGHT_MM / MM_PER_INCH;     // 7.008 in
     // CAD convention: right and forward positive (left/rear negative), measured from the mecanum rotation center.
     public static final double X_POD_RIGHT_MM = -143.50388; // Forward-measuring pod, 143.50388 mm left of mecanum center
     public static final double Y_POD_FORWARD_MM = -0.11966; // Strafe-measuring pod, 0.11966 mm behind mecanum center
@@ -93,10 +111,10 @@ public final class RobotConfig {
 
     // Expansion Hub Digital 0-1 goBILDA distance sensor, KIRIN V3 LED & buzzer
     public static boolean DISTANCE_SENSOR_ACTIVE_LOW = false;
-    public static double DISTANCE_FILTER_ON_SECONDS = 0.025;
-    public static double DISTANCE_FILTER_OFF_SECONDS = 0.045;
+    public static double DISTANCE_FILTER_ON_SECONDS = 0.004;
+    public static double DISTANCE_FILTER_OFF_SECONDS = 0.020;
     public static double LED_SHORT_PULSE_SECONDS = 0.30;
-    public static double LED_LONG_PULSE_THRESHOLD_SECONDS = 1.00;
+    public static double LED_LONG_PULSE_THRESHOLD_SECONDS = 0.60;
     public static double LED_GREEN_OFF_HOLD_SECONDS = 0.60;
     public static int LED_BRIGHTNESS = 75;
     public static int BUZZER_INIT_FREQ_HZ = 1800;
@@ -107,6 +125,8 @@ public final class RobotConfig {
     // 2-motor intake/feed (m-5 chute + m-6 roller) & 4x positional servo turret V2 tuning
     public static double INTAKE_POWER = 0.8;
     public static double INTAKE_IDLE_POWER = 0.60;
+    public static boolean ENABLE_CHUTE_VOLTAGE_COMP = true;
+    public static double CHUTE_NOMINAL_VOLTS = 12.0;
     public static double CHUTE_PREHEAT_SECONDS = 0.18;
     public static double INTAKE_REVERSE_POWER = 0.8;
     public static double INTAKE_ROLLER_POWER = 0.8;
@@ -127,6 +147,11 @@ public final class RobotConfig {
     public static double TURRET_SERVO_LEAD_SECONDS = 0.012;
     public static double TURRET_SETTLE_SECONDS = 0.06;
     public static double TURRET_SETTLE_DEG_PER_SEC = 540.0;
+
+    // Gentle left-right turret sweep while firing (prevents mid-air collisions on rapid shots)
+    public static boolean ENABLE_TURRET_SHOT_SWEEP = true;
+    public static double TURRET_SHOT_SWEEP_AMP_DEG = 3.0;
+    public static double TURRET_SHOT_SWEEP_PERIOD_SECONDS = 2.0;
 
     public static boolean ENABLE_MOVING_LEAD = true;
     public static double SHOT_RELEASE_SECONDS = 0.140;
@@ -175,13 +200,14 @@ public final class RobotConfig {
     public static double G2_YAW_LARGE_DEG = 5.0;
 
     // Autonomous timing & Pedro 3.0 Foresight gains
-    public static double AUTO_STALL_SECONDS = 1.5;
-    public static double AUTO_STALL_SPEED_IPS = 0.5;
-    public static double AUTO_STALL_YAW_DEG_S = 4.0;
+    public static double AUTO_STALL_SECONDS = 1.0;
+    public static double AUTO_STALL_SPEED_IPS = 5.0;
     public static double AUTO_VOLLEY_FEED_SECONDS = 0.90;
     public static double AUTO_VOLLEY_MAX_EXTRA_SECONDS = 1.50;
     public static double AUTO_STARTUP_SPINUP_SECONDS = 0.60;
     public static double AUTO_RPM_SETTLE_SECONDS = 0.10;
+    public static double AUTO_HIGH_VOLTAGE_START_V = 13.0;
+    public static double AUTO_HIGH_VOLTAGE_RPM_PER_V = 50.0;
     public static double AUTO_LEG2_PUSH_SECONDS = 0.80;
     public static double AUTO_LEG2_PUSH_POWER = 0.60;
     public static double AUTO_LEG4_SHOOT_DELAY_SECONDS = 0.30;
@@ -192,6 +218,8 @@ public final class RobotConfig {
     public static double AUTO_FRONT_LOWER_SETTLE_SECONDS = 0.45;
     public static double AUTO_POS_TOLERANCE_IN = 1.5;
     public static double AUTO_HEADING_TOLERANCE_DEG = 7.0;
+    // Fallback source field size (inches) for PP JSON files without obstacle shapes (auto-detected from shapes when present).
+    public static double PP_SOURCE_FIELD_INCHES = 141.5;
 
     // Foresight fallbacks used until a valid on-robot AutoTune result is saved.
     public static double PEDRO_FWD_P = 0.18;

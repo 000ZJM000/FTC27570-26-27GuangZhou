@@ -6,18 +6,21 @@ import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.RobotLog;
 import org.firstinspires.ftc.teamcode.biobuzz.config.RobotConfig;
+import org.firstinspires.ftc.teamcode.biobuzz.core.BatteryVoltage;
 import org.firstinspires.ftc.teamcode.biobuzz.core.ControlLoop;
 import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 
 /**
  * Dual-motor intake/feed subsystem (m-5 main feed/intake + m-6 intake roller) plus FR/FL task servos.
- * Both motors apply their commanded power immediately.
+ * Chute motor (m-5) applies 12 V nominal voltage compensation; both motors apply commands immediately.
  */
 public final class Intake {
     private final DcMotor motor;
     private final DcMotor roller;
+    private final BatteryVoltage battery;
     private boolean idleReverseEnabled = true;
     private boolean chuteIdleEnabled = true;
+    private double nominalPower;
     private double power;
     private double rollerPower;
     private boolean lastIntakePressed;
@@ -27,12 +30,29 @@ public final class Intake {
     private double shotOpenedAt = Double.NaN;
 
     public Intake(HardwareMap map) {
+        this(map, new BatteryVoltage(map));
+    }
+
+    public Intake(HardwareMap map, BatteryVoltage battery) {
+        this.battery = battery != null ? battery : new BatteryVoltage(map);
         motor = map.get(DcMotor.class, RobotConfig.INTAKE);
         configureMotor(motor, RobotConfig.INTAKE_DIRECTION);
         roller = map.tryGet(DcMotor.class, RobotConfig.INTAKE_ROLLER);
         if (roller != null) {
             configureMotor(roller, RobotConfig.INTAKE_ROLLER_DIRECTION);
         }
+    }
+
+    /** Computes voltage-compensated duty for the chute motor (m-5) from a nominal command in [-1, 1]. */
+    public static double compensateChutePower(double nominalPower, double batteryVolts,
+                                              double nominalVolts, boolean enabled) {
+        double nominal = Double.isFinite(nominalPower) ? Maths.clip(nominalPower, -1.0, 1.0) : 0.0;
+        if (!enabled || nominal == 0.0) return nominal;
+        if (!Double.isFinite(batteryVolts) || batteryVolts <= 1.0
+                || !Double.isFinite(nominalVolts) || nominalVolts <= 1.0) {
+            return nominal;
+        }
+        return Maths.clip(nominal * nominalVolts / batteryVolts, -1.0, 1.0);
     }
 
     private static void configureMotor(DcMotor m, DcMotor.Direction direction) {
@@ -56,6 +76,7 @@ public final class Intake {
     public void setChuteIdleEnabled(boolean enabled) {
         chuteIdleEnabled = enabled;
         if (!enabled && power > 0.0 && !Double.isFinite(shotOpenedAt) && !lastIntakePressed) {
+            nominalPower = 0.0;
             setPower(0.0);
         }
     }
@@ -65,6 +86,8 @@ public final class Intake {
     }
 
     public double chutePower() { return power; }
+    public double chuteNominalPower() { return nominalPower; }
+    public double chuteVolts() { return power * battery.volts(); }
     public double rollerPower() { return rollerPower; }
 
     public boolean rollerForward() {
@@ -109,6 +132,7 @@ public final class Intake {
 
     private void update(boolean intakeRequested, boolean rollerRequested, boolean shootPressed,
                         boolean blockerOpen, boolean reverseRequested, boolean rollerOnlyReverse, double now) {
+        battery.update(now);
         if (!shootPressed) shotOpenedAt = Double.NaN;
         else if (blockerOpen && !Double.isFinite(shotOpenedAt)) shotOpenedAt = now;
 
@@ -122,6 +146,7 @@ public final class Intake {
         double idleChute = chuteIdleEnabled ? Maths.clip(RobotConfig.INTAKE_IDLE_POWER, 0.0, 1.0) : 0.0;
         double targetChute;
         double targetRoller;
+        boolean logFeed = false;
         if (reverseRequested) {
             targetChute = rollerOnlyReverse
                     ? Maths.clip(RobotConfig.INTAKE_MANUAL_REVERSE_CHUTE_FORWARD_POWER, 0.0, 1.0)
@@ -131,7 +156,7 @@ public final class Intake {
         } else {
             if (shootPressed) {
                 if (blockerOpen && !feedLogged) {
-                    RobotLog.ii("BioBuzzShot", "m-5 feed power %.2f", RobotConfig.FEED_POWER);
+                    logFeed = true;
                     feedLogged = true;
                 }
                 targetChute = Maths.clip(RobotConfig.FEED_POWER, 0.0, 1.0);
@@ -152,7 +177,16 @@ public final class Intake {
             }
         }
 
-        setPower(targetChute);
+        nominalPower = targetChute;
+        double chuteDuty = battery.measured()
+                ? compensateChutePower(targetChute, battery.volts(),
+                        RobotConfig.CHUTE_NOMINAL_VOLTS, RobotConfig.ENABLE_CHUTE_VOLTAGE_COMP)
+                : targetChute;
+        if (logFeed) {
+            RobotLog.ii("BioBuzzShot", "m-5 feed nom=%.2f duty=%.2f Vbat=%.2f",
+                    targetChute, chuteDuty, battery.volts());
+        }
+        setPower(chuteDuty);
         setRollerPower(targetRoller);
     }
 
@@ -161,6 +195,7 @@ public final class Intake {
         if (roller != null) {
             ControlLoop.safeStop(RobotConfig.INTAKE_ROLLER, () -> roller.setPower(0));
         }
+        nominalPower = 0.0;
         power = 0.0;
         rollerPower = 0.0;
         lastIntakePressed = false;
@@ -171,7 +206,7 @@ public final class Intake {
     }
 
     private void setPower(double next) {
-        if (power == next) return;
+        if (next == 0.0 ? power == 0.0 : Math.abs(power - next) < 1e-4) return;
         motor.setPower(next);
         power = next;
     }

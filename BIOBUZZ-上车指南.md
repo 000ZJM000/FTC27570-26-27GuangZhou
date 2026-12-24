@@ -10,12 +10,12 @@ TeamCode Java 源码按职责整理在 `org.firstinspires.ftc.teamcode.biobuzz` 
 | --- | --- |
 | 底盘左前、左后、右前、右后 | `m-1`、`m-2`、`m-3`、`m-4`，左侧反向，最高功率 1.00 |
 | 云台执行器（4× BYNX ULTRA 位置舵机并联） | `ST1`–`ST4`（兼容 Control/Expansion Hub 与 REV Servo Hub 3）。单舵机 180°，1:2.7 增速（全行程 486°），已取消两侧多余 30° 并严格限幅为 **±180°（360° 有效行程）**；**`0.50` 朝正前（`phi = 0`）**（兼容直接读取旧五点/v4 校准文件，无需重跑 `01`）。停程序时 `ControlLoop.disableAllServos` 强制清除 Lynx 缓存并全部 PWM 脱力 |
-| 吸取与供弹主电机 | `m-5`，**平时怠速正转 `0.60`**（`INTAKE_IDLE_POWER`），吸取 `0.80`，**射击按住 `RT` 立即无斜坡直给 `1.00` 并预热至少 `0.18 s`**（`CHUTE_PREHEAT_SECONDS`）后再开启 `SB` |
+| 吸取与供弹主电机 | `m-5`，**默认启用 12 V 电压补偿**（Dashboard 可调 `ENABLE_CHUTE_VOLTAGE_COMP` / `CHUTE_NOMINAL_VOLTS = 12.0`）。**平时怠速正转 `0.60`**（`INTAKE_IDLE_POWER`），吸取 `0.80`，**射击按住 `RT` 立即无斜坡直给 `1.00` 并预热至少 `0.18 s`**（`CHUTE_PREHEAT_SECONDS`）后再开启 `SB` |
 | 吸取辅助滚筒电机 | `m-6`（原云台电机口，电机方向 `REVERSE`）。手动单击 `RB` 以 `+0.80` 正转至少 5 s，**计时结束后自动停转（`0.00`，不再空闲反转）**；自动吸球时随路径正转。每次射击在 `SB` 首次放行后以 `+0.80` 正转 **`450 ms`**（`INTAKE_ROLLER_SHOT_FORWARD_SECONDS`），随后**保留 `-0.80` 反转**至射击请求结束。INIT、STOP 及数据查看时停止 |
 | 飞轮 | `m-7`、`m-8` 使用 `04` 保存的转向，两路均插有编码器并由 `04` 自动识别 `m-7`/`m-8` 与编码器口对应关系（支持直连、交叉反插或同轴双编，运行态自动双路均值融合与掉线容错），最高功率 1.00 |
 | 定位 | Expansion Hub 2 I²C Bus 1 的 `pinpoint`（主定位），接两个里程轮；已恢复 **Control Hub 内置 IMU 航向备援与在线交叉校验**（默认 `Logo=BACKWARD / USB=UP`，可在 Dashboard 调整 `ENABLE_HUB_IMU_BACKUP`、`HUB_IMU_LOGO_DIR`、`HUB_IMU_USB_DIR`） |
 | 车尾灯条与蜂鸣器 | 把 KIRIN V3 接到实际使用的 I²C 总线，设备类型 **STM32 Smart LED Module V3**，名称 **`LED`**。驱动使用 V3 队列/限频/退避机制，地址 `0x60`，模块编号 `A`；**初始化（INIT）及距离传感器短脉冲时自动触发蜂鸣器**（频率/时长可在 Dashboard 调 `BUZZER_INIT_*`、`BUZZER_SHORT_PULSE_*`） |
-| 距离传感器 | 接在 Expansion Hub **Digital 0–1 口**（goBILDA 数字距离/接近传感器），RC Config 添加 Digital Device 名称 **`dist`**（若名称不同，程序自动回退查找 `distance` / `ball_sensor` / `sensor_dist` / `d0` / `d1` 或首个 `DigitalChannel`）。默认高电平有效（`DISTANCE_SENSOR_ACTIVE_LOW = false`，若反了可在 FTC Dashboard 一键翻转）。灯效逻辑：**空闲常亮黄** (`#FFD000`)；**短脉冲 (`< 1.0 s`) 亮偏蓝青色 (`#00A8FF`) `0.30 s` 并蜂鸣**；**长脉冲 (`>= 1.0 s`) 常亮绿 (`#00E840`) 直至信号停止满 `0.60 s`**。内置非对称时间去抖滤波（`DISTANCE_FILTER_ON_SECONDS = 0.025`，`DISTANCE_FILTER_OFF_SECONDS = 0.045`） |
+| 距离传感器 | 接在 Expansion Hub **Digital 0–1 口**（goBILDA 数字距离/接近传感器），RC Config 添加 Digital Device 名称 **`dist`**（若名称不同，程序自动回退查找 `distance` / `ball_sensor` / `sensor_dist` / `d0` / `d1` 或首个 `DigitalChannel`）。默认高电平有效（`DISTANCE_SENSOR_ACTIVE_LOW = false`，若反了可在 FTC Dashboard 一键翻转）。灯效逻辑：**空闲常亮黄** (`#FFD000`)；**短脉冲 (`< 0.60 s`) 亮偏蓝青色 (`#00A8FF`) `0.30 s` 并蜂鸣**；**长脉冲 (`>= 0.60 s`) 常亮绿 (`#00E840`) 直至信号停止满 `0.60 s`**。内置快速非对称去抖滤波（`DISTANCE_FILTER_ON_SECONDS = 0.004`，`DISTANCE_FILTER_OFF_SECONDS = 0.020`） |
 | 挡球与任务舵机 | `SB` 关闭 `0.0473`（INIT 与 START 默认强制使能闭合）、放行 `0.2240`（已移除云台俯仰舵机 `ST`）。成对配置 `FR`、`FL`：INIT / 抬起（收回）`1.0000 / 0.0576`，降下（放下）`0.0862 / 0.9542` |
 
 已知的接线、机械尺寸、CAD 坐标和舵机位置统一存于 `RobotConfig.java`。定位原点在麦轮旋转中心。下面的 CAD 坐标以俯视时右、前为正（左、后为负），单位为 mm。
@@ -27,7 +27,7 @@ TeamCode Java 源码按职责整理在 `org.firstinspires.ftc.teamcode.biobuzz` 
 | 左右向码轮（Y 里程轮） | — | -0.11966 |
 | 云台旋转中心 | 0 | -42.52279 |
 
-整车前后长 **443 mm**、左右宽 **356 mm**。麦轮旋转中心离左、右车边各 **178 mm**，离车尾 **205 mm**，离车头 **238 mm**；整车几何中心相对麦轮旋转中心偏前 **16.5 mm**。Control Hub 安装方向为 **USB/接口朝上、Logo 朝正后**（`HUB_USB_FACING = UP`，`HUB_LOGO_FACING = BACKWARD`）。每格为 609.6 mm。Pinpoint 使用 goBILDA 官方 4-Bar 预设（约 19.894 ticks/mm），两轴均设 `FORWARD`；`setOffsets(-X_POD_RIGHT_MM, Y_POD_FORWARD_MM, MM)` 写入 `(+143.50388, -0.11966) mm`。旧车标定与射击模型/测点数据已全部清空，请按下面顺序对新车重新标定。
+整车前后长 **443 mm**、左右宽 **356 mm**。麦轮旋转中心离左、右车边各 **178 mm**，离车尾 **205 mm**，离车头 **238 mm**；整车几何中心相对麦轮旋转中心偏前 **16.5 mm**。Control Hub 安装方向为 **USB/接口朝上、Logo 朝正后**（`HUB_USB_FACING = UP`，`HUB_LOGO_FACING = BACKWARD`）。全车坐标已统一为 **`144 × 144 in`**（每格 `24 in = 609.6 mm`，操作手视角红箭头 **前 = `+X`**、蓝箭头 **右 = `144 - Y`**）；默认自动起点为 **右 6 格贴最右墙、第 3 行起线贴车头、朝 `180°`**（`前 57.37 in / 右 136.99 in / PP (57.37, 7.01) in`）；手动无自动接续启动或按 **`Y`** 重置为 **操作手视角左后角、车头朝前 `0°`**（`前 8.07 in / 右 7.01 in`）。导入 PP JSON 时自动等比放大至 `144 × 144 in`（`141.5 → 144.0 in`）。Pinpoint 使用 goBILDA 官方 4-Bar 预设（约 19.894 ticks/mm），两轴均设 `FORWARD`；`setOffsets(-X_POD_RIGHT_MM, Y_POD_FORWARD_MM, MM)` 写入 `(+143.50388, -0.11966) mm`。
 
 ## 第一次上车校准顺序
 
@@ -52,6 +52,8 @@ TeamCode Java 源码按职责整理在 `org.firstinspires.ftc.teamcode.biobuzz` 
 
 3. **06 半场射击校准·数据**：
    - INIT 时方向键左/右选半场，按 START 后自动启用 `01` 位置舵机并锁定正前（全程无需再手摆右端寻零，`m-5` 平时保持 `0.60` 怠速正转，`m-6` 空闲时停止）。
+   - **默认持续热转（与手动/自动完全一致）**：待机与锁飞轮转速模式下均保持在 `targetRpm`，避免冷起转下沿放行导致标定转速虚高；副手 **`Y`** 可切换回“松手停转（冷起转，`±2.0%` 稳态放行）”。
+   - **射击轻微左右摆动**：全程序（`06`、手动、自动）在 `SB` 打开供弹期间以 **`±3.0°`、`2.0 s` 周期** 平滑正弦摆动云台（防止连射过快空中相撞），Dashboard 可实时调整 `ENABLE_TURRET_SHOT_SWEEP` / `TURRET_SHOT_SWEEP_AMP_DEG` / `TURRET_SHOT_SWEEP_PERIOD_SECONDS`；`06` 保存时仍记录精确中心角 `lockedTurretAngle`。
    - **已接入 Intake**：主手 **`RB` 吸球**（`m-5` `0.80`、`m-6` 保持 `5 s`）、**`LB` 反转退料**（同时支持副手 `RT/LT`）；**主手左摇杆上下**（按住 `LT` 可切 `±100 RPM` 粗调）或 **副手方向键上/下** 调整目标 RPM。
    - START 后：**主手右摇杆横向** 可精细连续转动云台（立方精密曲线），**副手方向键左/右** `±0.5°`、**LB/RB** `±5°`、**副手 A** 回最近正前、**主手 R3** 按射界模型预瞄，**X** 切换舵机锁位/脱力。按住 **RT** 锁定当前云台角试射（`m-5` 立即 `1.00` 预热 ≥ `0.18 s` 后开 `SB`），命中按 **A** 保存，**Y** 标记不可达，**Back** 进四角精测，**L3** 切数据查看，**START+X / START+Y / START+Back** 管理 JSON 文件。
    - 配套 **射击拟合工作台**（`射击拟合工作台/index.html`）已支持 **交点牵引（双焦点 L / R）**：可拖动或点图放置左/右牵引点、调节强度（0–100，100 为锁定）及左右对称，导出 `shot_model.json` 自动写入顶层 `model` / `rightModel` 双半场模型。
@@ -105,7 +107,8 @@ TeamCode Java 源码按职责整理在 `org.firstinspires.ftc.teamcode.biobuzz` 
 
 - 自动提供 **BIOBUZZ Pedro 吸两组设三组2T**、**等待后打预制Park**、**直接停近**、**直接停远** 四套路线（与之前路线逻辑一致，第 1/4/8 段后自瞄射击）。
 - START 后主自动空闲时 `m-5` 保持怠速 `0.60`、`m-6` 保持停转（`0.00`），执行吸球段（如第 2、6 段）时 `m-5` 与 `m-6` 同步正吸。自动射击和手动 RT 使用同一放行时序，`m-5` 预热 ≥ `0.18 s` 且 SB 开启后保持 `1.00` 供弹，`m-6` 滚筒先正转 `450 ms`，随后以 `-0.80` 反转至本轮射击结束。
-- 尾灯与蜂鸣器由 `RearStatusLed` 统一驱动（KIRIN V3 `STM32LedModule` + Expansion Hub Digital 0–1 的 goBILDA 距离传感器 `dist`），所有自动、手动、校准与诊断程序行为一致：INIT 蜂鸣并常亮黄灯，短脉冲（`< 1.0 s`）亮偏蓝青色 `0.30 s` 并蜂鸣，长脉冲（`>= 1.0 s`）常亮绿灯直到信号停止满 `0.60 s`；内置非对称去抖滤波防毛刺和球体反射瞬时丢信号。
+- 自动提供 **BIOBUZZ Pedro V2-2T4S**（构建时自动打包并解析 `PP/V2-2T4S.pp.json`，支持 `piecewise` 分段航向，替换文件并重编 APK 即自动同步）以及历史四套路线入口。
+- 尾灯与蜂鸣器由 `RearStatusLed` 统一驱动（KIRIN V3 `STM32LedModule` + Expansion Hub Digital 0–1 的 goBILDA 距离传感器 `dist`），所有自动、手动、校准与诊断程序行为一致：INIT 蜂鸣并常亮黄灯，短脉冲（`< 0.60 s`）亮偏蓝青色 `0.30 s` 并蜂鸣，长脉冲（`>= 0.60 s`）常亮绿灯直到信号停止满 `0.60 s`；内置 `4 ms / 20 ms` 快速非对称去抖滤波，兼顾快速吸球响应与防毛刺。
 
 ## 诊断工具（BIOBUZZ 诊断分组）
 

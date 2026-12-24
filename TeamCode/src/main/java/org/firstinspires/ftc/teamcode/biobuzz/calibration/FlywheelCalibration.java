@@ -836,7 +836,7 @@ public final class FlywheelCalibration extends CalibrationOp {
     }
 
     private void testRecovery(Flywheel wheel) throws InterruptedException {
-        Intake intake = new Intake(hardwareMap);
+        Intake intake = new Intake(hardwareMap, battery);
         intake.setIdleReverseEnabled(false);
         intake.setChuteIdleEnabled(false);
         double target = Math.min(RobotConfig.FLYWHEEL_TARGET_RPM, 0.96 * wheel.maxTargetRpmAtBattery());

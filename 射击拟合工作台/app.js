@@ -408,11 +408,11 @@
     ctx.strokeStyle = "#687c89"; ctx.lineWidth = 1; ctx.strokeRect(left, top, size, size);
     ctx.fillStyle = "#aebfca"; ctx.textAlign = "center";
     for (let i = 0; i <= 6; i++) {
-      ctx.fillText(i, sx(i), sy(0) + 17);
-      ctx.fillText(i, left - 14, sy(i) + 4);
+      ctx.fillText(i * 24, sx(i), sy(0) + 17);
+      ctx.fillText(i * 24, left - 18, sy(i) + 4);
     }
-    ctx.fillText("右 · 格", left + size / 2, sy(0) + 29);
-    ctx.fillText("前", left - 25, top + 28);
+    ctx.fillText("右 · in (144)", left + size / 2, sy(0) + 29);
+    ctx.fillText("前 · in", left - 25, top + 28);
   }
 
   function drawProfile(canvas, key) {
@@ -442,9 +442,9 @@
     ctx.textAlign = "center";
     for (let y = 0; y <= 6; y++) {
       segment(ctx, px(y), top, px(y), bottom, "#273946");
-      ctx.fillText(y, px(y), bottom + 15);
+      ctx.fillText(y * 24, px(y), bottom + 15);
     }
-    ctx.fillText("前 · 格", left + plotWidth / 2, height - 3);
+    ctx.fillText("前 · in (144)", left + plotWidth / 2, height - 3);
     for (let i = 1; i < series.length; i++) {
       const previous = series[i - 1], next = series[i];
       if (key === "angle" && Math.abs(previous.value - next.value) > 180) continue;
@@ -471,7 +471,7 @@
     output.dataset.outside = !support || !available(query.x, query.y);
     output.textContent = probe ? format(probe.angle, 2) + "°  ·  " + format(probe.rpm, 0) + " RPM  ·  " +
       (!available(query.x, query.y) ? "不可达格" : support ? "测点包络内" : "外推") : "此位置暂无预测";
-    byId("profile-location").textContent = "右 " + format(query.x, 3) + " 格 · 虚线为包络外 · 散点取邻近实测";
+    byId("profile-location").textContent = "右 " + format(query.x * 24, 1) + " in（" + format(query.x, 2) + " 格）· 虚线为包络外 · 散点取邻近实测";
   }
 
   function setQuery(x, y) {

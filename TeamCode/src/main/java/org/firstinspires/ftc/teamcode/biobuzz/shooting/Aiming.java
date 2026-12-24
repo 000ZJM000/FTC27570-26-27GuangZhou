@@ -217,7 +217,7 @@ public final class Aiming {
                               boolean trackingTurret, boolean turretZeroLock,
                               double targetRpm, boolean rpmLockEnabled) {
             return update(triggerPressed, reverseRequested, noFireZone, trackingTurret,
-                    turretZeroLock, targetRpm, rpmLockEnabled, rpmLockEnabled, true, 0.0, false, 0.0);
+                    turretZeroLock, targetRpm, rpmLockEnabled, false, true, 0.0, false, 0.0);
         }
 
         public boolean update(boolean triggerPressed, boolean reverseRequested, boolean noFireZone,
@@ -301,7 +301,7 @@ public final class Aiming {
             if (blocked) return "检查云台、供弹机构和飞轮";
             if (startupBlocked) return "等待开机飞轮预热";
             if (!turretReady) return "等待云台对准或停稳";
-            if (!speedReady) return strictMode ? "等待飞轮从零达速稳态（±3.5%）" : "等待飞轮进入 −8% 至 +4.5% 转速区间";
+            if (!speedReady) return strictMode ? "等待飞轮从零达速稳态（±2.0%）" : "等待飞轮进入 −8% 至 +4.5% 转速区间";
             if (!intakeReady) return "供弹通道反转中";
             if (!chutePreheated) return "等待通道预热";
             return null;
@@ -327,6 +327,43 @@ public final class Aiming {
             released = interrupted = feeding = false;
             triggerHeldSince = Double.NaN;
         }
+    }
+
+    /** Gentle sinusoidal turret yaw sweep while firing to prevent mid-air collisions on rapid shots. */
+    public static final class ShotSweep {
+        private double elapsedSec;
+        private double offsetRad;
+        private boolean active;
+
+        public double update(boolean firing, double dt) {
+            double safeDt = Double.isFinite(dt) ? Maths.clip(dt, 0.0, 0.25) : 0.0;
+            boolean enabled = RobotConfig.ENABLE_TURRET_SHOT_SWEEP;
+            double ampDeg = Double.isFinite(RobotConfig.TURRET_SHOT_SWEEP_AMP_DEG)
+                    ? Maths.clip(RobotConfig.TURRET_SHOT_SWEEP_AMP_DEG, 0.0, 15.0) : 0.0;
+            double period = Double.isFinite(RobotConfig.TURRET_SHOT_SWEEP_PERIOD_SECONDS)
+                    ? RobotConfig.TURRET_SHOT_SWEEP_PERIOD_SECONDS : 2.0;
+            if (!firing || !enabled || ampDeg <= 1e-4 || period < 0.25) {
+                reset();
+                return 0.0;
+            }
+            if (!active) {
+                active = true;
+                elapsedSec = 0.0;
+            } else {
+                elapsedSec += safeDt;
+            }
+            offsetRad = Math.toRadians(ampDeg) * Math.sin(2.0 * Math.PI * elapsedSec / period);
+            return offsetRad;
+        }
+
+        public void reset() {
+            active = false;
+            elapsedSec = 0.0;
+            offsetRad = 0.0;
+        }
+
+        public double offsetRad() { return offsetRad; }
+        public boolean active() { return active; }
     }
 
     /** Timed autonomous shooting window bounded by feed target and deadline. */

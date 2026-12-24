@@ -22,6 +22,7 @@ import org.firstinspires.ftc.teamcode.biobuzz.localization.PinpointPose;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.CornerAim;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.FieldTargets;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.ShotSequence;
+import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.ShotSweep;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.ShotMap;
 import org.firstinspires.ftc.teamcode.biobuzz.subsystems.Drive;
 import org.firstinspires.ftc.teamcode.biobuzz.subsystems.Drive.TurnLinearity;
@@ -64,7 +65,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
         Drive drive = optional("底盘", () -> new Drive(hardwareMap));
         Turret turret = optional("云台", () -> new Turret(hardwareMap, store, battery));
         Flywheel shooter = optional("飞轮", () -> new Flywheel(hardwareMap, store, battery));
-        Intake intake = optional("吸取", () -> new Intake(hardwareMap));
+        Intake intake = optional("吸取", () -> new Intake(hardwareMap, battery));
         TaskServos taskServos = optional("FR/FL", () -> new TaskServos(hardwareMap));
         PinpointPose pose = new PinpointPose(hardwareMap, battery);
         pose.attachExisting();
@@ -103,7 +104,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 if (RobotStateStorage.hasAutoPose()) {
                     telemetry.addLine("<font color='#55ff99'>已继承自动阶段位姿与云台角度，直接 START</font>");
                 } else {
-                    telemetry.addLine("未检测到自动位姿：把车放出发角后 START（±180° 绝对舵机无需手摆零位）");
+                    telemetry.addLine("未检测到自动位姿：把车放左后出发角（车头朝前 0°，前 8.1 / 右 7.0 in）后 START（±180° 绝对舵机无需手摆零位）");
                 }
                 telemetry.addData("INIT 舵机状态", initServosRelaxed
                         ? "已归初始位并全部 PWM 脱力"
@@ -116,8 +117,8 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 }
                 telemetry.addLine("主/副手 Y：回角落重置坐标 | 副手 A：云台锁死回正前");
                 if (pose.positionValid) {
-                    telemetry.addData("当前位姿 右 / 前 / 车头", "%.2f / %.2f 格 / %+.1f°",
-                            -pose.left / RobotConfig.TILE_MM, pose.forward / RobotConfig.TILE_MM, Math.toDegrees(pose.heading));
+                    telemetry.addData("当前位姿 前 / 右 / 车头 (144in)", "%.1f / %.1f in / %+.1f°",
+                            pose.forwardInches(), pose.rightInches(), Math.toDegrees(pose.heading));
                 }
                 telemetry.addData("Pinpoint", pose.status);
                 telemetry.addData("Hub IMU 备援", pose.hubImuSummary());
@@ -210,6 +211,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
             double lastFireRumble = previous;
             double loopHz = 0;
             Drive.CommandRamp driveRamp = new Drive.CommandRamp();
+            ShotSweep shotSweep = new ShotSweep();
             FtcDashboard dashboard = FtcDashboard.getInstance();
 
             while (opModeIsActive()) {
@@ -382,11 +384,13 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 }
                 targetRpm = firingRpm;
 
+                double sweepOffset = shotSweep.update(blockerOpen && !turretUnlocked && !turretLockedZero, dt);
                 if (turret != null && !turretUnlocked) {
                     if (turretLockedZero) {
                         turret.lockAtForward(dt);
                     } else {
-                        CornerAim.track(turret, pose, automatic ? sample : null, fallbackAim, yawTrim, effective, dt);
+                        CornerAim.track(turret, pose, automatic ? sample : null, fallbackAim,
+                                yawTrim + sweepOffset, effective, dt);
                     }
                     if (turret.ready()) RobotStateStorage.recordTurretPhi(turret.angle);
                 } else if (turret != null && !turret.motorResponding()) {
@@ -430,7 +434,9 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                     nextDisplay = timestamp + DISPLAY_PERIOD;
                     showBattery(battery);
                     telemetry.addData("发射模式", rpmLockEnabled ? "锁飞轮转速" : "高速直射");
-                    telemetry.addData("微调", "云台 %+.1f° | 转速 %+.0f RPM", Math.toDegrees(yawTrim), rpmTrim);
+                    telemetry.addData("微调", "云台 %+.1f° | 转速 %+.0f RPM%s",
+                            Math.toDegrees(yawTrim), rpmTrim,
+                            shotSweep.active() ? String.format(" | 摆动 %+.1f°", Math.toDegrees(shotSweep.offsetRad())) : "");
                     if (taskServos != null) telemetry.addData("FR / FL", taskServos.status());
                     telemetry.addData("尾灯 / 距离传感器", lights.statusSummary());
                     if (intake != null && intake.hasRoller()) {
@@ -464,8 +470,8 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                     }
                     telemetry.addData("底盘", field ? "无头" : "车头模式");
                     if (driveLimit < 1) telemetry.addData("底盘输出上限", "%.0f%%", 100 * driveLimit);
-                    telemetry.addData("右 / 前 / 车头", "%.2f / %.2f 格 / %+.1f°", -pose.left / RobotConfig.TILE_MM,
-                            pose.forward / RobotConfig.TILE_MM, Math.toDegrees(pose.heading));
+                    telemetry.addData("前 / 右 / 车头 (144in)", "%.1f / %.1f in / %+.1f°",
+                            pose.forwardInches(), pose.rightInches(), Math.toDegrees(pose.heading));
                     telemetry.addData("Pinpoint", pose.status);
                     if (pose.usingHubImu || pose.hubFallbackEvents > 0 || pose.hubImuMismatch() || gamepad1.back) {
                         telemetry.addData("Hub IMU 备援", pose.hubImuSummary());
@@ -584,6 +590,9 @@ public final class BioBuzzTeleOp extends LinearOpMode {
         if (pose != null) {
             packet.put("heading_deg", Math.toDegrees(pose.heading));
             packet.put("using_hub_imu", pose.usingHubImu ? 1 : 0);
+            packet.put("pose_forward_in", pose.forwardInches());
+            packet.put("pose_right_in", pose.rightInches());
+            packet.put("pose_pp_y_in", pose.ppYInches());
         }
         if (turret != null) {
             packet.put("turret_phi_deg", Math.toDegrees(turret.angle));

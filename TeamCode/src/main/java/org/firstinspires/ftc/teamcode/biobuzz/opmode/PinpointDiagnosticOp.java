@@ -188,8 +188,8 @@ public final class PinpointDiagnosticOp extends LinearOpMode {
         double heading = odo.getHeading(UnnormalizedAngleUnit.RADIANS);
         telemetry.addData("位置 X 前 / Y 左 / 航向", "%+.1f mm / %+.1f mm / %+.1f°",
                 x, y, Math.toDegrees(Maths.wrap(heading)));
-        telemetry.addData("前 / 右 / 连续航向", "%+.2f 格 / %+.2f 格 / %+.1f°",
-                x / RobotConfig.TILE_MM, -y / RobotConfig.TILE_MM, Math.toDegrees(heading));
+        telemetry.addData("前(X) / 右 / 连续航向 (144in)", "%+.2f in / %+.2f in / %+.1f°",
+                x / RobotConfig.MM_PER_INCH, -y / RobotConfig.MM_PER_INCH, Math.toDegrees(heading));
         telemetry.addData("速度 X / Y / 转向", "%+.0f / %+.0f mm/s / %+.1f°/s",
                 odo.getVelX(DistanceUnit.MM), odo.getVelY(DistanceUnit.MM),
                 odo.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES));

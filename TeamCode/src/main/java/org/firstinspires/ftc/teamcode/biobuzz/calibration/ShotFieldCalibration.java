@@ -17,6 +17,7 @@ import org.firstinspires.ftc.teamcode.biobuzz.core.ControlLoop;
 import org.firstinspires.ftc.teamcode.biobuzz.core.Maths;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.FieldTargets;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.ShotSequence;
+import org.firstinspires.ftc.teamcode.biobuzz.shooting.Aiming.ShotSweep;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.ShotMap;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.ShotVectorField;
 import org.firstinspires.ftc.teamcode.biobuzz.shooting.ShotVectorField.PointData;
@@ -29,8 +30,8 @@ import org.firstinspires.ftc.teamcode.biobuzz.subsystems.Turret;
 public final class ShotFieldCalibration extends LinearOpMode {
     private static final double TRIGGER_THRESHOLD = 0.10;
     private static final double SPIN_UP_TIMEOUT = 6.0;
-    private static final double RPM_SETTLE_SECONDS = 0.12;
-    private static final double SPINUP_TOLERANCE = 0.035;
+    private static final double RPM_SETTLE_SECONDS = 0.15;
+    private static final double SPINUP_TOLERANCE = 0.020;
     private static final int COMPACT_ROWS_PER_PAGE = 10;
     private static final int COMPACT_LINE_WIDTH = 44;
     private static final int POINTS_PER_ROW = 3;
@@ -57,7 +58,8 @@ public final class ShotFieldCalibration extends LinearOpMode {
 
     private boolean shooting, firedThisPress, cancelWaitRelease, blockerOpen;
     private boolean rpmLockEnabled = false; // 默认高速直射，与 Biobuzz角落出发 默认一致
-    private boolean hotSpinIdle = false;    // 默认松手停转（安全），副手 Y 可切持续热转（帧级同手动热态）
+    private boolean hotSpinIdle = true;     // 默认持续热转（同手动/自动），副手 Y 可切松手停转（冷起转）
+    private final ShotSweep shotSweep = new ShotSweep();
     private double lockedTurretAngle, spinupDeadline, feedSeconds, shotRpmAtRelease = Double.NaN;
     private double shotMinRpm = Double.NaN, shotEndRpm = Double.NaN;
     private double nextRpmStickStep;
@@ -81,7 +83,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
         try (ControlLoop loop = new ControlLoop(hardwareMap)) {
             turret = new Turret(hardwareMap, store, battery);
             flywheel = new Flywheel(hardwareMap, store, battery);
-            intake = new Intake(hardwareMap);
+            intake = new Intake(hardwareMap, battery);
             intake.setIdleReverseEnabled(false);
             shot = new ShotSequence(turret, flywheel, intake, true);
 
@@ -106,7 +108,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
                 initCurrent = swap;
 
                 telemetry.addLine("方向键左 / 右选半场。按 START 自动锁定正前（01 位置舵机无需摆零）。");
-                telemetry.addData("3 × 6", rightHalf ? "右半场（右坐标 3–6 格）" : "左半场（右坐标 0–3 格）");
+                telemetry.addData("3 × 6", rightHalf ? "右半场（右 72–144 in）" : "左半场（右 0–72 in）");
                 telemetry.addData("射界文件", jsonFilesStatus());
                 if (flywheel.rpmCalibrated()) {
                     double[] gains = flywheel.pidGains();
@@ -259,8 +261,8 @@ public final class ShotFieldCalibration extends LinearOpMode {
             if (currG2.y && !prevG2.y) {
                 hotSpinIdle = !hotSpinIdle;
                 status = hotSpinIdle
-                        ? "待机模式：持续热转（模拟手动热态）"
-                        : "待机模式：松手停转（安全默认）";
+                        ? "待机模式：持续热转（默认，同手动/自动）"
+                        : "待机模式：松手停转（冷起转，±2.0%稳态）";
                 gamepad2.rumble(80);
             }
             double yawDelta = 0;
@@ -421,6 +423,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
         }
         lockedTurretAngle = turret.angle;
         shot.releaseTrigger();
+        shotSweep.reset();
         pending = null;
         trial = null;
         shooting = true;
@@ -430,7 +433,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
         shotMinRpm = Double.NaN;
         shotEndRpm = Double.NaN;
         spinupDeadline = now + SPIN_UP_TIMEOUT;
-        status = hotSpinIdle ? "已锁云台刹车，等待飞轮入闸" : "已锁云台刹车，等待飞轮从零达速稳态";
+        status = hotSpinIdle ? "已锁云台刹车（持续热转），等待飞轮入闸" : "已锁云台刹车，等待飞轮从零达速稳态（±2.0%）";
         RobotLog.ii("BioBuzzShot", "06 RT pressed: targetRpm=%.0f turret=%+.2f deg mode=%s idle=%s",
                 targetRpm, Math.toDegrees(turret.boreRelative()),
                 rpmLockEnabled ? "rpm-lock" : "fast-direct", hotSpinIdle ? "hot-spin" : "stop");
@@ -444,7 +447,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
                 && (currG1.left_bumper || (!currG2.start && currG2.left_trigger > TRIGGER_THRESHOLD));
         boolean keepSpinning = hotSpinIdle && !dataViewMode
                 && flywheel.rpmCalibrated() && !flywheel.faulted() && targetRpm > 0;
-        boolean idleWhenNotFiring = !keepSpinning || rpmLockEnabled;
+        boolean idleWhenNotFiring = !keepSpinning;
         boolean stopWhenIdle = !keepSpinning;
         double settleSec = keepSpinning ? 0.0 : RPM_SETTLE_SECONDS;
         double strictTol = keepSpinning ? 0.0 : SPINUP_TOLERANCE;
@@ -480,8 +483,10 @@ public final class ShotFieldCalibration extends LinearOpMode {
             return;
         }
 
-        // Hold positional servos steady at the aimed angle while spinning up and feeding
-        turret.moveToPhi(lockedTurretAngle, dt);
+        // Hold positional servos at the aimed center (plus gentle firing sweep to prevent mid-air collisions)
+        double sweepRad = shotSweep.update(blockerOpen, dt);
+        double desiredTurretPhi = Maths.clip(lockedTurretAngle + sweepRad, turret.minPhiRad(), turret.maxPhiRad());
+        turret.moveToPhi(desiredTurretPhi, dt);
 
         boolean releaseShot = shot.update(true, false, false, false, false, targetRpm, rpmLockEnabled,
                 idleWhenNotFiring, true, settleSec, false, strictTol);
@@ -500,7 +505,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
             if (!firedThisPress) {
                 firedThisPress = true;
                 shotRpmAtRelease = curRpm;
-                trial = ShotVectorField.Vector.fromShot(turret.boreRelative(), targetRpm);
+                trial = ShotVectorField.Vector.fromShot(Maths.wrap(lockedTurretAngle), targetRpm);
                 trialVoltage = battery.measured() ? battery.volts() : -1;
                 gamepad1.rumble(120);
             }
@@ -509,7 +514,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
             feedSeconds += dt;
         }
 
-        if (Math.abs(turret.angle - lockedTurretAngle) > RobotConfig.SHOT_AIM_TOLERANCE) {
+        if (Math.abs(turret.angle - desiredTurretPhi) > RobotConfig.SHOT_AIM_TOLERANCE) {
             finishShot(false, "云台偏移过大，已中止供弹", now);
             cancelWaitRelease = true;
         } else if (!firedThisPress && now >= spinupDeadline) {
@@ -527,6 +532,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
             status = customMessage != null ? customMessage : "试射结束";
         }
         shot.releaseTrigger();
+        shotSweep.reset();
         if (hotSpinIdle && !dataViewMode && !isStopRequested() && (flywheel == null || !flywheel.faulted())) {
             if (flywheel != null) flywheel.feed(false);
             if (intake != null) intake.set(false, false, false, false);
@@ -757,6 +763,7 @@ public final class ShotFieldCalibration extends LinearOpMode {
     }
 
     private void stopFeed() {
+        shotSweep.reset();
         try {
             if (flywheel != null) flywheel.stop();
         } finally {
@@ -771,8 +778,10 @@ public final class ShotFieldCalibration extends LinearOpMode {
         }
         ShotVectorField.Refinement point = selectedRefinement();
         if (point == null) {
-            telemetry.addData("格心 右 / 前", "%.1f / %.1f 格，车头朝正前",
-                    field.centerRightTiles(column), field.centerForwardTiles(row));
+            telemetry.addData("格心 前 / 右 (144in)", "%.1f / %.1f in（第%d行第%d列，车头朝正前）",
+                    field.centerForwardTiles(row) * RobotConfig.TILE_INCHES,
+                    field.centerRightTiles(column) * RobotConfig.TILE_INCHES,
+                    row + 1, (rightHalf ? 3 : 0) + column + 1);
         } else {
             telemetry.addData("精测点", "%d / %d，%s", refinementIndex + 1, refinements.size(),
                     field.isUnreachable(point) ? "不可达" : field.at(point) != null ? "已保存" : "待测");
@@ -799,9 +808,13 @@ public final class ShotFieldCalibration extends LinearOpMode {
             telemetry.addData("通道怠速 m-5", "%.2f（预热 %.2fs）",
                     RobotConfig.INTAKE_IDLE_POWER, RobotConfig.CHUTE_PREHEAT_SECONDS);
         }
-        telemetry.addData("发射模式", "%s · %s（副手 X 切模式 / Y 切热转）",
+        telemetry.addData("发射模式", "%s · %s · 摆动 %s（副手 X 切模式 / Y 切热转）",
                 rpmLockEnabled ? "锁飞轮转速 [同步手动R3]" : "高速直射 [同步手动默认]",
-                hotSpinIdle ? "持续热转" : "松手停转");
+                hotSpinIdle ? "持续热转（同手动/自动）" : "松手停转（冷起转）",
+                RobotConfig.ENABLE_TURRET_SHOT_SWEEP
+                        ? String.format(Locale.ROOT, "±%.1f°/%.1fs",
+                                RobotConfig.TURRET_SHOT_SWEEP_AMP_DEG, RobotConfig.TURRET_SHOT_SWEEP_PERIOD_SECONDS)
+                        : "关");
         String shotLine = status;
         if (shooting) {
             if (blockerOpen) {
@@ -869,7 +882,8 @@ public final class ShotFieldCalibration extends LinearOpMode {
                 : point.shot == null ? "未测" : "已保存";
         telemetry.addLine(String.format(Locale.ROOT, "%d行%d列 %s · %s",
                 point.row, point.column, point.label, stateText));
-        String position = String.format(Locale.ROOT, "右 %.3f / 前 %.3f 格", point.rightTiles, point.forwardTiles);
+        String position = String.format(Locale.ROOT, "前 %.1f / 右 %.1f in",
+                point.forwardTiles * RobotConfig.TILE_INCHES, point.rightTiles * RobotConfig.TILE_INCHES);
         if (point.shot != null) {
             position += String.format(Locale.ROOT, " · %+.2f° · %.1f RPM",
                     Math.toDegrees(point.shot.bearing()), point.shot.rpm());

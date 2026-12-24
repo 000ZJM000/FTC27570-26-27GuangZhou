@@ -45,6 +45,16 @@ abstract class PackagePedroRoute extends DefaultTask {
     @Optional
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getV2RouteFile()
+
+    @Optional
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getThreeT5SRouteFile()
+
+    @Optional
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
     abstract RegularFileProperty getShotModelFile()
 
     @OutputDirectory
@@ -59,6 +69,8 @@ abstract class PackagePedroRoute extends DefaultTask {
         def waitShootParkSource = waitShootParkRouteFile
         def directParkFarSource = directParkFarRouteFile
         def directParkNearSource = directParkNearRouteFile
+        def v2Source = v2RouteFile
+        def threeT5SSource = threeT5SRouteFile
         def shotModel = shotModelFile
         def assets = assetsDirectory
         fileSystemOperations.sync {
@@ -84,6 +96,18 @@ abstract class PackagePedroRoute extends DefaultTask {
                 from(directParkNearSource) {
                     into('pedro')
                     rename { 'direct-park-near-route.json' }
+                }
+            }
+            if (v2Source.isPresent() && v2Source.get().asFile.exists()) {
+                from(v2Source) {
+                    into('pedro')
+                    rename { 'v2-2t4s-route.json' }
+                }
+            }
+            if (threeT5SSource.isPresent() && threeT5SSource.get().asFile.exists()) {
+                from(threeT5SSource) {
+                    into('pedro')
+                    rename { '3t5s-route.json' }
                 }
             }
             if (shotModel.isPresent() && shotModel.get().asFile.exists()) {
@@ -113,6 +137,14 @@ def copyPedroRoute = tasks.register('copyPedroRoute', PackagePedroRoute) {
     def bundledDirectParkNear = rootProject.layout.projectDirectory.file('PP/直接停近.json')
     if (bundledDirectParkNear.asFile.exists()) {
         directParkNearRouteFile.set(bundledDirectParkNear)
+    }
+    def bundledV2Route = rootProject.layout.projectDirectory.file('PP/V2-2T4S.pp.json')
+    if (bundledV2Route.asFile.exists()) {
+        v2RouteFile.set(bundledV2Route)
+    }
+    def bundledThreeT5SRoute = rootProject.layout.projectDirectory.file('PP/3T5S.pp.json')
+    if (bundledThreeT5SRoute.asFile.exists()) {
+        threeT5SRouteFile.set(bundledThreeT5SRoute)
     }
     def bundledShotModel = rootProject.layout.projectDirectory.file('测点/shot_model.json')
     if (bundledShotModel.asFile.exists()) {
