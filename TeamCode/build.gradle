@@ -55,6 +55,11 @@ abstract class PackagePedroRoute extends DefaultTask {
     @Optional
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getResetPointsFile()
+
+    @Optional
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
     abstract RegularFileProperty getShotModelFile()
 
     @OutputDirectory
@@ -71,6 +76,7 @@ abstract class PackagePedroRoute extends DefaultTask {
         def directParkNearSource = directParkNearRouteFile
         def v2Source = v2RouteFile
         def threeT5SSource = threeT5SRouteFile
+        def resetPointsSource = resetPointsFile
         def shotModel = shotModelFile
         def assets = assetsDirectory
         fileSystemOperations.sync {
@@ -110,6 +116,12 @@ abstract class PackagePedroRoute extends DefaultTask {
                     rename { '3t5s-route.json' }
                 }
             }
+            if (resetPointsSource.isPresent() && resetPointsSource.get().asFile.exists()) {
+                from(resetPointsSource) {
+                    into('pedro')
+                    rename { 'reset-points.json' }
+                }
+            }
             if (shotModel.isPresent() && shotModel.get().asFile.exists()) {
                 from(shotModel) {
                     into('biobuzz')
@@ -130,11 +142,17 @@ def copyPedroRoute = tasks.register('copyPedroRoute', PackagePedroRoute) {
     if (bundledWaitShootPark.asFile.exists()) {
         waitShootParkRouteFile.set(bundledWaitShootPark)
     }
-    def bundledDirectParkFar = rootProject.layout.projectDirectory.file('PP/直接停远.json')
+    def bundledDirectParkFar = rootProject.layout.projectDirectory.file('PP/PARK-LONG.pp.json')
+    if (!bundledDirectParkFar.asFile.exists()) {
+        bundledDirectParkFar = rootProject.layout.projectDirectory.file('PP/直接停远.json')
+    }
     if (bundledDirectParkFar.asFile.exists()) {
         directParkFarRouteFile.set(bundledDirectParkFar)
     }
-    def bundledDirectParkNear = rootProject.layout.projectDirectory.file('PP/直接停近.json')
+    def bundledDirectParkNear = rootProject.layout.projectDirectory.file('PP/PARK-SHORT.pp.json')
+    if (!bundledDirectParkNear.asFile.exists()) {
+        bundledDirectParkNear = rootProject.layout.projectDirectory.file('PP/直接停近.json')
+    }
     if (bundledDirectParkNear.asFile.exists()) {
         directParkNearRouteFile.set(bundledDirectParkNear)
     }
@@ -145,6 +163,10 @@ def copyPedroRoute = tasks.register('copyPedroRoute', PackagePedroRoute) {
     def bundledThreeT5SRoute = rootProject.layout.projectDirectory.file('PP/3T5S.pp.json')
     if (bundledThreeT5SRoute.asFile.exists()) {
         threeT5SRouteFile.set(bundledThreeT5SRoute)
+    }
+    def bundledResetPoints = rootProject.layout.projectDirectory.file('PP/resetPOINT.pp.json')
+    if (bundledResetPoints.asFile.exists()) {
+        resetPointsFile.set(bundledResetPoints)
     }
     def bundledShotModel = rootProject.layout.projectDirectory.file('测点/shot_model.json')
     if (bundledShotModel.asFile.exists()) {

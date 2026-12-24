@@ -33,6 +33,7 @@ public final class PedroRoute {
     static final String DIRECT_PARK_FAR_ASSET = "pedro/direct-park-far-route.json";
     static final String DIRECT_PARK_NEAR_ASSET = "pedro/direct-park-near-route.json";
     static final String V2_2T4S_ASSET = "pedro/v2-2t4s-route.json";
+    public static final String RESET_POINTS_ASSET = "pedro/reset-points.json";
     static final String THREE_T5S_ASSET = "pedro/3t5s-route.json";
 
     public final Pose start;

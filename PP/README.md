@@ -42,8 +42,9 @@ Driver Station 可单独选择 **BIOBUZZ Pedro 3T5S**。起点和 V2-2T4S 一致
 | --- | --- | ---: | --- |
 | BIOBUZZ Pedro 吸两组设三组2T | [吸两组设三组2T-3.json](吸两组设三组2T-3.json) | 9 | `pedro/two-group-route.json` |
 | BIOBUZZ Pedro 等待后打预制Park | [等待后打预制park.json](等待后打预制park.json) | 2 | `pedro/wait-shoot-park-route.json` |
-| BIOBUZZ Pedro 直接停近 | [直接停近.json](直接停近.json) | 1 | `pedro/direct-park-near-route.json` |
-| BIOBUZZ Pedro 直接停远 | [直接停远.json](直接停远.json) | 1 | `pedro/direct-park-far-route.json` |
+| BIOBUZZ Pedro 直接停近 (PARK-SHORT) | [PARK-SHORT.pp.json](PARK-SHORT.pp.json) | 1 | `pedro/direct-park-near-route.json`（跑完自动停程序） |
+| BIOBUZZ Pedro 直接停远 (PARK-LONG) | [PARK-LONG.pp.json](PARK-LONG.pp.json) | 1 | `pedro/direct-park-far-route.json`（跑完自动停程序） |
+| 手动 Y 键自动识别校准点 | [resetPOINT.pp.json](resetPOINT.pp.json) | 5 点 | `pedro/reset-points.json`（自动放大至 `144×144 in` 并吸附 CAD 贴墙坐标） |
 
 [吸两组设三组2T-2.json](吸两组设三组2T-2.json) 和 [吸两组设三组2T.json](吸两组设三组2T.json) 是各 7 段的存档，当前未打包。旧 `-2.pp.json` 已移除。
 

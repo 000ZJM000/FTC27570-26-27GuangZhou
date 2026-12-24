@@ -142,6 +142,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
         PedroDrive mecanum = null;
         Mechanisms mechanisms = null;
         String status;
+        boolean routeFinishedCleanly = false;
         LegActions[] routeActions = matchActions();
         String matchName = autoMode == AutoMode.THREE_T5S ? "3T5S" : "V2-2T4S";
         try (ControlLoop loop = new ControlLoop(hardwareMap)) {
@@ -241,6 +242,7 @@ public class BioBuzzPedroAuto extends LinearOpMode {
                         loop, pinpoint, mechanisms);
             } else if (routeOnly) {
                 status = runRouteOnly(route, follower, mecanum, localizer, loop, pinpoint, mechanisms);
+                routeFinishedCleanly = status != null;
             } else {
                 status = runTwoGroupNineLeg(route, follower, mecanum, localizer, loop, pinpoint, mechanisms);
             }
@@ -254,6 +256,14 @@ public class BioBuzzPedroAuto extends LinearOpMode {
             ControlLoop.disableAllServos(hardwareMap);
             ControlLoop.safeStop("尾灯", lights::stop);
             recordState(pinpoint, mechanisms);
+        }
+
+        if (isRouteOnlyMode() && routeFinishedCleanly) {
+            telemetry.addData("自动接续", RobotStateStorage.hasAutoPose()
+                    ? "已保存位姿与航向，可直接进手动" : "接续数据不完整");
+            telemetry.addLine(status + "，程序已自动结束");
+            telemetry.update();
+            return;
         }
 
         while (!isStopRequested()) {

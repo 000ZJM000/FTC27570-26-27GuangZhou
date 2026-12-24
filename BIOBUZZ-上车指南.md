@@ -27,7 +27,7 @@ TeamCode Java 源码按职责整理在 `org.firstinspires.ftc.teamcode.biobuzz` 
 | 左右向码轮（Y 里程轮） | — | -0.11966 |
 | 云台旋转中心 | 0 | -42.52279 |
 
-整车前后长 **443 mm**、左右宽 **356 mm**。麦轮旋转中心离左、右车边各 **178 mm**，离车尾 **205 mm**，离车头 **238 mm**；整车几何中心相对麦轮旋转中心偏前 **16.5 mm**。Control Hub 安装方向为 **USB/接口朝上、Logo 朝正后**（`HUB_USB_FACING = UP`，`HUB_LOGO_FACING = BACKWARD`）。全车坐标已统一为 **`144 × 144 in`**（每格 `24 in = 609.6 mm`，操作手视角红箭头 **前 = `+X`**、蓝箭头 **右 = `144 - Y`**）；默认自动起点为 **右 6 格贴最右墙、第 3 行起线贴车头、朝 `180°`**（`前 57.37 in / 右 136.99 in / PP (57.37, 7.01) in`）；手动无自动接续启动或按 **`Y`** 重置为 **操作手视角左后角、车头朝前 `0°`**（`前 8.07 in / 右 7.01 in`）。导入 PP JSON 时自动等比放大至 `144 × 144 in`（`141.5 → 144.0 in`）。Pinpoint 使用 goBILDA 官方 4-Bar 预设（约 19.894 ticks/mm），两轴均设 `FORWARD`；`setOffsets(-X_POD_RIGHT_MM, Y_POD_FORWARD_MM, MM)` 写入 `(+143.50388, -0.11966) mm`。
+整车前后长 **443 mm**、左右宽 **356 mm**。麦轮旋转中心离左、右车边各 **178 mm**，离车尾 **205 mm**，离车头 **238 mm**；整车几何中心相对麦轮旋转中心偏前 **16.5 mm**。Control Hub 安装方向为 **USB/接口朝上、Logo 朝正后**（`HUB_USB_FACING = UP`，`HUB_LOGO_FACING = BACKWARD`）。全车坐标已统一为 **`144 × 144 in`**（每格 `24 in = 609.6 mm`，操作手视角红箭头 **前 = `+X`**、蓝箭头 **右 = `144 - Y`**）；默认自动起点为 **右 6 格贴最右墙、第 3 行起线贴车头、朝 `180°`**（`前 57.37 in / 右 136.99 in / PP (57.37, 7.01) in`）；手动无自动接续启动默认 **操作手视角左后角、车头朝前 `0°`**（`前 8.07 in / 右 7.01 in`）。手动按 **`Y`** 自动识别靠近 [PP/resetPOINT.pp.json](PP/resetPOINT.pp.json) 的 5 处校准点（`左后角`、`右后角`、`后墙道具左侧`、`左墙道具后侧`、`中心HIVE边缘`，识别半径 `RESET_POINT_MATCH_RADIUS_IN = 20 in`，离点较远时 3 s 内连按两次 `Y` 强制回左后角）。`PARK-SHORT.pp.json`（直接停近）与 `PARK-LONG.pp.json`（直接停远）均已自动等比放大至 `144 × 144 in`，跑完路径后保存接续位姿并自动结束程序。导入 PP JSON 时自动等比放大至 `144 × 144 in`（`141.5 → 144.0 in`）。Pinpoint 使用 goBILDA 官方 4-Bar 预设（约 19.894 ticks/mm），两轴均设 `FORWARD`；`setOffsets(-X_POD_RIGHT_MM, Y_POD_FORWARD_MM, MM)` 写入 `(+143.50388, -0.11966) mm`。
 
 ## 第一次上车校准顺序
 

@@ -220,6 +220,8 @@ public final class RobotConfig {
     public static double AUTO_HEADING_TOLERANCE_DEG = 7.0;
     // Fallback source field size (inches) for PP JSON files without obstacle shapes (auto-detected from shapes when present).
     public static double PP_SOURCE_FIELD_INCHES = 141.5;
+    // Maximum distance (inches) for single-button Y auto-matched TeleOp pose reset points.
+    public static double RESET_POINT_MATCH_RADIUS_IN = 20.0;
 
     // Foresight fallbacks used until a valid on-robot AutoTune result is saved.
     public static double PEDRO_FWD_P = 0.18;

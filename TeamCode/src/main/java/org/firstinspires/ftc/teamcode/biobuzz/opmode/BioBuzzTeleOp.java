@@ -73,6 +73,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
             pose.restoreHubImuHandoff(RobotStateStorage.autoHubImu);
         }
         ShotSequence shot = new ShotSequence(turret, shooter, intake, true);
+        ResetPoints resetPoints = ResetPoints.load(hardwareMap.appContext.getAssets());
 
         RearStatusLed lights = RearStatusLed.open(hardwareMap);
         boolean startedTeleOp = false;
@@ -115,7 +116,7 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                             RobotConfig.SHOT_LEFT_YAW_OFFSET_DEG, RobotConfig.SHOT_LEFT_RPM_OFFSET,
                             RobotConfig.SHOT_RIGHT_YAW_OFFSET_DEG, RobotConfig.SHOT_RIGHT_RPM_OFFSET);
                 }
-                telemetry.addLine("主/副手 Y：回角落重置坐标 | 副手 A：云台锁死回正前");
+                telemetry.addLine("主/副手 Y：自动识别 5 处校准点重置坐标（离点 >20 in 时连按两次回左后角） | 副手 A：云台锁死回正前");
                 if (pose.positionValid) {
                     telemetry.addData("当前位姿 前 / 右 / 车头 (144in)", "%.1f / %.1f in / %+.1f°",
                             pose.forwardInches(), pose.rightInches(), Math.toDegrees(pose.heading));
@@ -212,6 +213,9 @@ public final class BioBuzzTeleOp extends LinearOpMode {
             double loopHz = 0;
             Drive.CommandRamp driveRamp = new Drive.CommandRamp();
             ShotSweep shotSweep = new ShotSweep();
+            String lastResetMessage = null;
+            double lastResetShowUntil = Double.NEGATIVE_INFINITY;
+            double forceCornerConfirmUntil = Double.NEGATIVE_INFINITY;
             FtcDashboard dashboard = FtcDashboard.getInstance();
 
             while (opModeIsActive()) {
@@ -231,18 +235,50 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                 poseInitialized = syncTeleOpPose(pose, poseInitialized);
                 if (isStopRequested()) break;
 
-                // Driver & Deputy Y: reset coordinates to manual corner
+                // Driver & Deputy Y: auto-match nearest reset landmark (from resetPOINT.pp.json + CAD snap)
                 boolean g1Y = gamepad1.y, g2Y = gamepad2.y;
                 if ((g1Y && !lastG1Y) || (g2Y && !lastG2Y)) {
-                    boolean reanchored = pose.anchorManualCorner();
-                    if (isStopRequested()) break;
-                    if (reanchored) {
-                        driverYawZero = 0;
-                        if (turret != null && !turretLockedZero && !turretUnlocked) {
-                            turret.stop();
+                    ResetPoints.Point targetPoint = null;
+                    if (!pose.hasPositionAnchor() || pose.looksHardwareReset()) {
+                        targetPoint = resetPoints.primaryCorner();
+                        forceCornerConfirmUntil = Double.NEGATIVE_INFINITY;
+                    } else {
+                        ResetPoints.Match match = resetPoints.findNearest(
+                                pose.forwardInches(), pose.rightInches(), pose.heading,
+                                pose.headingUsable(), RobotConfig.RESET_POINT_MATCH_RADIUS_IN);
+                        if (match != null && match.withinRadius) {
+                            targetPoint = match.point;
+                            forceCornerConfirmUntil = Double.NEGATIVE_INFINITY;
+                        } else if (loopStart <= forceCornerConfirmUntil) {
+                            targetPoint = resetPoints.primaryCorner();
+                            forceCornerConfirmUntil = Double.NEGATIVE_INFINITY;
+                        } else {
+                            forceCornerConfirmUntil = loopStart + 3.0;
+                            lastResetMessage = String.format("未靠近校准点（最近 %s %.0f in），3秒内再按 Y 强制重置左后角",
+                                    match != null ? match.point.name : "左后角",
+                                    match != null ? match.distanceIn : 99.0);
+                            lastResetShowUntil = loopStart + 3.0;
+                            gamepad1.rumble(60);
                         }
-                        gamepad1.rumble(150);
-                        gamepad2.rumble(150);
+                    }
+                    if (targetPoint != null) {
+                        boolean reanchored = pose.anchor(targetPoint.forwardMm, targetPoint.rightMm, targetPoint.headingRad);
+                        if (isStopRequested()) break;
+                        if (reanchored) {
+                            driverYawZero = 0;
+                            if (turret != null && !turretLockedZero && !turretUnlocked) {
+                                turret.stop();
+                            }
+                            gamepad1.rumble(150);
+                            gamepad2.rumble(150);
+                            lastResetMessage = String.format("已校准 [%s] (前 %.1f / 右 %.1f in / %.0f°)",
+                                    targetPoint.name, targetPoint.forwardIn, targetPoint.rightIn,
+                                    Math.toDegrees(targetPoint.headingRad));
+                            lastResetShowUntil = loopStart + 4.0;
+                            RobotLog.ii("BioBuzzPose", "Reset pose to %s (fwd=%.1f in, right=%.1f in, h=%.1f deg)",
+                                    targetPoint.name, targetPoint.forwardIn, targetPoint.rightIn,
+                                    Math.toDegrees(targetPoint.headingRad));
+                        }
                     }
                 }
                 lastG1Y = g1Y;
@@ -473,6 +509,17 @@ public final class BioBuzzTeleOp extends LinearOpMode {
                     telemetry.addData("前 / 右 / 车头 (144in)", "%.1f / %.1f in / %+.1f°",
                             pose.forwardInches(), pose.rightInches(), Math.toDegrees(pose.heading));
                     telemetry.addData("Pinpoint", pose.status);
+                    if (timestamp <= lastResetShowUntil && lastResetMessage != null) {
+                        telemetry.addData("坐标校准", lastResetMessage);
+                    } else if (pose.hasPositionAnchor()) {
+                        ResetPoints.Match near = resetPoints.findNearest(
+                                pose.forwardInches(), pose.rightInches(), pose.heading,
+                                pose.headingUsable(), RobotConfig.RESET_POINT_MATCH_RADIUS_IN);
+                        if (near != null && near.withinRadius) {
+                            telemetry.addData("就近校准点", "%s（距 %.1f in，按 Y 校准）",
+                                    near.point.name, near.distanceIn);
+                        }
+                    }
                     if (pose.usingHubImu || pose.hubFallbackEvents > 0 || pose.hubImuMismatch() || gamepad1.back) {
                         telemetry.addData("Hub IMU 备援", pose.hubImuSummary());
                     }
